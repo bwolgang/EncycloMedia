@@ -226,11 +226,15 @@ grid at the bottom.
 - **Automatic filing.** When an item brings in a genre the tree hasn't seen, it's filed for you:
   - Well-known subgenres go under their usual parents and get a description (Jazz rap goes under both
     Hip Hop and Jazz).
+  - Names are tidied before matching: endings like "Music" or "Song" are ignored ("African Folk Music" →
+    Folk), "&" and "'N'" read as "and" ("Rock 'N' Roll" → Rock and roll), small typos are forgiven
+    ("Film Sountrack"), and "… Revival" goes under what it revives ("Post-Punk Revival" → Post-punk).
   - Otherwise a genre goes under the genre its name ends with: "Progressive death metal" goes under Metal,
     or under Death metal if that's in your tree.
   - Anything else goes to Uncategorized.
   
-  After a genre has been filed once, it stays where you put it.
+  Genres that were filed automatically into Uncategorized are checked again each time the page opens, so
+  they move once a fitting parent exists. Once you edit a genre yourself, it stays where you put it.
 - **Subgenres nest to any depth**, and a genre can have several parents. It's listed under each one, marked
   "also in …".
 - **Counts and links:** "1 album · 4 with subgenres". The first number links to that genre alone; the

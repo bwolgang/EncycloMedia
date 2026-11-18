@@ -1967,3 +1967,53 @@ def test_cli_genre_tree_and_define(music, capsys):
     main(["--db", db, "--no-semantic", "genre-tree", "music", "--all"])
     out = capsys.readouterr().out
     assert "■ Hip Hop  (2)\n" in out and "    Jazz rap  (2)" in out and "    Nu jazz  (0)" in out
+
+
+def test_filing_reads_through_music_endings_symbols_typos_and_revivals(tmp_path):
+    c = Catalog(tmp_path / "g.db")
+    for n, g in enumerate(["African Folk Music", "Yiddish Folksong", "Baroque Music, Concerto, Fugue",
+                           "Orchestral Music, Overture, Symphony, New Music", "Rock 'N' Roll", "Rock & Roll",
+                           "Film Sountrack", "Space Rock Revival", "Garage Psych", "Christmas Music"]):
+        c.add("music", f"Album {n}", genre=g)
+    tree = c.genre_tree("music")
+    parents = lambda name: c.genre_info("music", name)["parents"]
+    assert "Folk" in parents("African Folk Music") and "Folk" in parents("Yiddish Folksong")
+    classical = _find(tree["top"], "Classical")
+    for g in ("Baroque Music", "Concerto", "Fugue", "Orchestral Music", "Overture", "Symphony", "New Music"):
+        assert _find(classical["children"], g), g
+    assert parents("Rock 'N' Roll") == ["Rock"] and parents("Rock & Roll") == ["Rock"]
+    assert parents("Film Sountrack") == ["Stage & Screen"]                     # typo still found
+    assert parents("Space Rock Revival") == ["Psychedelia", "Rock"]
+    assert c.genre_info("music", "Space Rock Revival")["description"].startswith("A later wave")
+    assert [g["name"] for g in tree["uncategorized"]] == ["Christmas Music"]
+    assert tree["uncategorized"][0]["description"]                              # defined, just not filed
+    books = [g["name"] for g in c.genre_tree("book")["top"]]
+    assert "Adventure" in books and "Nonfiction" in books
+
+
+def test_auto_uncategorized_genres_are_refiled_but_yours_stay_put(tmp_path):
+    c = Catalog(tmp_path / "g.db")
+    c.add("music", "A", genre="Symphony, Zydeco")
+    c.add("book", "B", genre="Nonfiction, Adventure")
+    c.genre_tree("music"), c.genre_tree("book")
+    # Make it look like an older catalog: Symphony uncategorized with no description, Adventure
+    # and Nonfiction plain genres, and no user_set column yet.
+    c.conn.executescript("""
+        DELETE FROM genre_links WHERE child_key IN ('symphony', 'zydeco');
+        UPDATE genre_defs SET description = NULL WHERE key = 'symphony';
+        DELETE FROM genre_defs WHERE media_type = 'book' AND key IN ('adventure', 'nonfiction');
+        INSERT INTO genre_defs (media_type, key, name) VALUES ('book', 'adventure', 'Adventure'),
+                                                              ('book', 'nonfiction', 'Nonfiction');
+        ALTER TABLE genre_defs DROP COLUMN user_set;
+        PRAGMA user_version = 4;""")
+    c.conn.close()
+    again = Catalog(c.db_path)
+    again.genre_tree("music")                           # what opening the Genres page does
+    assert again.genre_info("music", "Symphony")["parents"] == ["Classical"]
+    assert again.genre_info("music", "Symphony")["description"]
+    tops = {g["name"] for g in again.genre_tree("book")["top"]}
+    assert {"Adventure", "Nonfiction"} <= tops
+    assert again.genre_info("music", "Zydeco")["parents"] == ["Regional & Traditional"]
+    again.define_genre("music", "Zydeco", parents="")   # you say: leave Zydeco uncategorized
+    again.genre_tree("music")
+    assert again.genre_info("music", "Zydeco")["parents"] == []

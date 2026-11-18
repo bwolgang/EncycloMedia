@@ -31,7 +31,7 @@ from . import covers, genre_tree
 from .duplicates import DuplicateIndex
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 MEDIA_TYPES = ("book", "music", "movie", "game")
 
@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS genre_defs (
     name        TEXT NOT NULL,
     description TEXT,
     top_level   INTEGER NOT NULL DEFAULT 0,
+    user_set    INTEGER NOT NULL DEFAULT 0, -- 1 once you've edited it; filing then leaves it alone
     PRIMARY KEY (media_type, key)
 );
 CREATE TABLE IF NOT EXISTS genre_links (
@@ -335,6 +336,17 @@ class Catalog:
                     "INSERT OR IGNORE INTO genre_defs (media_type, key, name, description, top_level) "
                     "VALUES (?, ?, ?, ?, 1)",
                     [(t, genre_key(n), n, d) for n, d in genre_tree.top_level(t)])
+        if "user_set" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(genre_defs)")}:
+            self.conn.execute("ALTER TABLE genre_defs ADD COLUMN user_set INTEGER NOT NULL DEFAULT 0")
+        for v in range(max(version + 1, 5), SCHEMA_VERSION + 1):
+            # Overarching genres added in later versions. One your items already use becomes
+            # overarching, unless you've arranged it yourself.
+            for t, name, desc in genre_tree.added_top(v):
+                self.conn.execute(
+                    "INSERT INTO genre_defs (media_type, key, name, description, top_level) VALUES (?, ?, ?, ?, 1) "
+                    "ON CONFLICT (media_type, key) DO UPDATE SET top_level = 1, "
+                    "description = COALESCE(description, excluded.description) WHERE user_set = 0",
+                    (t, genre_key(name), name, desc))
         if version < SCHEMA_VERSION:
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
@@ -687,57 +699,121 @@ class Catalog:
             "JOIN items ON items.id = ig.item_id WHERE items.media_type = ?", (media_type,))}
 
     def _file_genres(self, media_type) -> int:
-        """Give every genre the type's items use a place in the genre tree. A genre seen for
-        the first time is filed under its known parents (genre_tree.SUB), else under the
-        genre its name ends with ("Psychedelic rock" -> Rock), else left uncategorized.
-        Genres already in the tree are left exactly as you arranged them. Returns how many
-        were filed."""
+        """Give every genre the type's items use a place in the genre tree (see
+        _suggest_parents). A genre that was filed automatically but ended up uncategorized is
+        looked at again each time, so better filing rules (or a parent genre you add later)
+        can still place it. Genres you've arranged yourself are never moved. Returns how many
+        genres were filed or re-filed."""
         usage = self._genre_usage(media_type)
-        defs = {r["key"] for r in self.conn.execute(
-            "SELECT key FROM genre_defs WHERE media_type = ?", (media_type,))}
-        new = [k for k in usage if k not in defs]
-        if not new:
+        rows = {r["key"]: r for r in self.conn.execute(
+            "SELECT key, name, description, top_level, user_set FROM genre_defs WHERE media_type = ?",
+            (media_type,))}
+        has_parent = {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT child_key FROM genre_links WHERE media_type = ?", (media_type,))}
+        new = [k for k in usage if k not in rows]
+        retry = [k for k, r in rows.items()
+                 if not r["user_set"] and not r["top_level"] and k not in has_parent]
+        if not new and not retry:
             return 0
-        hints, aliases = genre_tree.hints(media_type), genre_tree.aliases(media_type)
+        hints = genre_tree.hints(media_type)
+        defs = set(rows)
 
         def depth(k, seen=()):
             if k not in hints or k in seen:
                 return 0
             return 1 + max((depth(genre_key(p), seen + (k,)) for p in hints[k][0]), default=0)
 
-        def place(parent_key, seen=()):
-            """Where a suggested parent lives in this tree: itself, the overarching genre it's
-            another name for, or (if it isn't in the tree) its own suggested parents."""
-            if parent_key in defs:
-                return [parent_key]
-            if aliases.get(parent_key) in defs:
-                return [aliases[parent_key]]
-            if parent_key in hints and parent_key not in seen:
-                return [p for name in hints[parent_key][0] for p in place(genre_key(name), seen + (parent_key,))]
-            return []
-
+        filed = 0
         for k in sorted(new, key=depth):
-            name, description, parents = usage[k], None, []
-            if k in hints:
-                description = hints[k][1]
-                parents = [p for name_ in hints[k][0] for p in place(genre_key(name_))]
-            elif aliases.get(k, k) != k:
-                parents = place(aliases[k])
-            else:
-                words = re.split(r"[\s\-/]+", name)
-                for i in range(1, len(words)):  # longest ending first: "Progressive death metal"
-                    found = place(genre_key(" ".join(words[i:])))
-                    if found:
-                        parents = found
-                        break
+            parents, description = self._suggest_parents(media_type, k, usage[k], defs)
             self.conn.execute("INSERT INTO genre_defs (media_type, key, name, description) VALUES (?, ?, ?, ?)",
-                              (media_type, k, name, description))
+                              (media_type, k, usage[k], description))
             self.conn.executemany(
                 "INSERT OR IGNORE INTO genre_links (media_type, parent_key, child_key) VALUES (?, ?, ?)",
-                [(media_type, p, k) for p in dict.fromkeys(parents) if p != k])
+                [(media_type, p, k) for p in parents])
             defs.add(k)
+            filed += 1
+        for k in sorted(retry, key=depth):
+            parents, description = self._suggest_parents(media_type, k, rows[k]["name"], defs)
+            below = self._genre_descendants(media_type, k) if parents else set()
+            parents = [p for p in parents if p not in below]
+            if parents:
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO genre_links (media_type, parent_key, child_key) VALUES (?, ?, ?)",
+                    [(media_type, p, k) for p in parents])
+                filed += 1
+            if description and not rows[k]["description"]:
+                self.conn.execute("UPDATE genre_defs SET description = ? WHERE media_type = ? AND key = ?",
+                                  (description, media_type, k))
         self.conn.commit()
-        return len(new)
+        return filed
+
+    _JOINERS = re.compile(r"\s*(?:&|\+|['’]n['’]|\bn\b)\s*", re.I)
+
+    def _suggest_parents(self, media_type, key, name, defs) -> tuple[list, str | None]:
+        """Where a genre belongs in a type's tree: (parent keys, description or None).
+        Tried in order, stopping at the first that finds a place:
+          1. a known subgenre (genre_tree.SUB) or another name for an overarching genre;
+          2. the same after tidying the name: "&" and "'N'" read as "and", and endings like
+             "Music" or "Song" dropped ("African Folk Music" -> African folk); "... Revival"
+             goes under what it revives ("Space Rock Revival" -> Space rock);
+          3. a near-miss spelling of a known subgenre ("Film Sountrack" -> Film soundtrack);
+          4. the genre its name ends with ("Progressive death metal" -> Death metal or Metal).
+        Suggested parents that aren't in your tree are replaced by where they would go."""
+        hints, aliases = genre_tree.hints(media_type), genre_tree.aliases(media_type)
+
+        def place(parent_key, seen=()):
+            if parent_key == key:
+                return []
+            if parent_key in defs:
+                return [parent_key]
+            if aliases.get(parent_key) in defs and aliases[parent_key] != key:
+                return [aliases[parent_key]]
+            if parent_key in hints and parent_key not in seen:
+                return [p for n in hints[parent_key][0] for p in place(genre_key(n), seen + (parent_key,))]
+            return []
+
+        def known(k):
+            """Parents and description if `k` is a known subgenre or alias, else None."""
+            if k in hints:
+                return [p for n in hints[k][0] for p in place(genre_key(n))], hints[k][1]
+            if aliases.get(k, k) != k:
+                return place(aliases[k]), None
+            return None
+
+        def done(found):
+            parents, description = found
+            return list(dict.fromkeys(p for p in parents if p != key)), description
+
+        found = known(key)
+        if found:
+            return done(found)
+        words = [w for w in re.split(r"\s+", self._JOINERS.sub(" and ", name).strip()) if w]
+        revival = False
+        while len(words) > 1 and words[-1].casefold() in genre_tree.GENERIC_ENDINGS | genre_tree.REVIVAL_ENDINGS:
+            revival = revival or words[-1].casefold() in genre_tree.REVIVAL_ENDINGS
+            words.pop()
+        variant = genre_key(" ".join(words))
+        if variant != key:
+            if revival:
+                if place(variant):
+                    return done((place(variant), f"A later wave of bands reviving {' '.join(words)}."))
+            else:
+                found = known(variant)
+                if found:
+                    return done(found)
+                if variant in defs:
+                    return done(([variant], None))
+        if len(variant) >= 7:
+            close = difflib.get_close_matches(variant, [h for h in hints if h != key], n=1, cutoff=0.88)
+            if close:
+                return done(known(close[0]))
+        parts = re.split(r"[\s\-/]+", " ".join(words))
+        for i in range(1, len(parts)):  # longest ending first
+            found = place(genre_key(" ".join(parts[i:])))
+            if found:
+                return done((found, None))
+        return [], None
 
     def _genre_descendants(self, media_type, key) -> set:
         children = {}
@@ -770,6 +846,7 @@ class Catalog:
         if row is None:
             self.conn.execute("INSERT INTO genre_defs (media_type, key, name) VALUES (?, ?, ?)",
                               (media_type, k, name))
+        self.conn.execute("UPDATE genre_defs SET user_set = 1 WHERE media_type = ? AND key = ?", (media_type, k))
         if description is not None:
             self.conn.execute("UPDATE genre_defs SET description = ? WHERE media_type = ? AND key = ?",
                               (description.strip() or None, media_type, k))

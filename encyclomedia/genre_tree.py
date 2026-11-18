@@ -45,7 +45,7 @@ TOP = {
         ("Pop", "Catchy, accessible songs built around hooks, verse and chorus, and polished production, "
          "made to reach the widest audience.", ()),
         ("Psychedelia", "Music that evokes altered states: swirling effects, drones, studio trickery and "
-         "dreamlike lyrics.", ("Psychedelic",)),
+         "dreamlike lyrics.", ("Psychedelic", "Psych")),
         ("Punk", "Fast, raw and stripped back, with a do-it-yourself attitude, plus the post-punk and "
          "hardcore scenes that grew out of it.", ()),
         ("R&B & Soul", "Black American popular music centred on groove and vocal feeling: rhythm and blues, "
@@ -64,6 +64,8 @@ TOP = {
          "recordings and scores.", ("Soundtrack", "Soundtracks", "Musical theatre")),
     ],
     "book": [
+        ("Adventure", "Stories of journeys, quests and danger in which a hero is thrown into the unknown and the "
+         "plot is driven by action and discovery.", ("Action and adventure", "Action-adventure")),
         ("Literary Fiction", "Fiction valued for its prose, character and ideas more than its plot "
          "mechanics; the classics and the prize lists live here.", ("Literary", "Literature")),
         ("Science Fiction", "Stories that ask \"what if?\" of science and technology: other worlds, other "
@@ -84,6 +86,8 @@ TOP = {
         ("Plays", "Scripts written for performance on the stage.", ("Drama", "Theatre")),
         ("Children's & Young Adult", "Books written for young readers, from picture books to teen "
          "novels.", ("Children's", "Kids")),
+        ("Nonfiction", "Writing about real people, events, places and ideas, meant to inform, argue or record "
+         "rather than invent.", ("Non-fiction",)),
         ("Biography & Memoir", "True stories of real lives, told by the person who lived them or by "
          "someone else.", ("Biography",)),
         ("History", "Nonfiction about the past: events, eras, places and the people who shaped them.", ()),
@@ -421,6 +425,156 @@ SUB = {
         ("Audiobook", ("Spoken Word",), "A book read aloud."),
         ("Lounge", ("Easy Listening",), "Relaxed, cocktail-hour music."),
         ("Exotica", ("Easy Listening",), "1950s easy listening evoking imagined faraway places."),
+        # Classical forms and movements
+        ("Baroque music", ("Baroque",), "Music of the Baroque era, about 1600 to 1750."),
+        ("Concerto", ("Classical",), "A work for a solo instrument (or a few) set against an orchestra."),
+        ("Symphony", ("Classical",), "A large-scale work for orchestra, usually in several movements."),
+        ("Orchestral", ("Classical",), "Music written for a full orchestra."),
+        ("Orchestra", ("Orchestral",), "Recordings by or featuring a symphony orchestra."),
+        ("Overture", ("Orchestral",), "An orchestral opening to an opera or play, or a stand-alone concert piece."),
+        ("Tone poem", ("Orchestral",), "A one-movement orchestral piece that tells a story or paints a scene."),
+        ("Fugue", ("Baroque",), "A piece built from one theme taken up in turn by several voices."),
+        ("Prelude", ("Classical",), "A short piece that introduces a larger work, or stands on its own."),
+        ("Nocturne", ("Romantic",), "A dreamy, night-inspired piece, often for solo piano."),
+        ("Impressionism", ("Classical",), "Late-19th and early-20th-century music of colour and atmosphere, as "
+         "in Debussy and Ravel."),
+        ("New music", ("Modern classical",), "Recently composed concert music, often experimental."),
+        ("Modern", ("Classical",), "Classical music of the 20th century and after."),
+        ("Ballet", ("Classical", "Stage & Screen"), "Music written for ballet."),
+        ("Verismo", ("Opera",), "Late-19th-century Italian opera of realistic, everyday drama."),
+        ("Passion", ("Choral",), "A sacred setting of the Passion story for voices and orchestra."),
+        ("Light music", ("Easy Listening", "Classical"), "Short, tuneful orchestral pieces for easy enjoyment."),
+        # Folk and roots
+        ("Yiddish folksong", ("Folk", "Regional & Traditional"), "Traditional songs of Ashkenazi Jewish "
+         "communities, sung in Yiddish."),
+        ("Old-time", ("Folk", "Country"), "Fiddle-and-banjo string-band music from Appalachia, older than "
+         "bluegrass."),
+        ("Appalachian folk", ("Folk",), "Traditional songs and ballads from the Appalachian mountains."),
+        ("American folk", ("Folk",), "Traditional and revival folk from the United States."),
+        ("Work song", ("Folk",), "Songs sung to keep time and spirits up during physical work."),
+        ("Spiritual", ("Folk", "Gospel"), "Religious songs created by enslaved African Americans."),
+        ("Ballad", ("Folk",), "A song that tells a story, usually in simple verses."),
+        ("American primitivism", ("Folk",), "Solo steel-string guitar music blending folk, blues and raga."),
+        ("Zydeco", ("Regional & Traditional",), "Accordion-driven dance music of Louisiana's Creole "
+         "communities."),
+        ("Tuvan throat singing", ("Regional & Traditional", "Folk"), "Singing several pitches at once, from "
+         "Tuva in southern Siberia."),
+        ("Taiko", ("Regional & Traditional",), "Japanese ensemble drumming."),
+        # Regional
+        ("Brazilian music", ("Regional & Traditional",), "Popular and traditional music of Brazil."),
+        ("MPB", ("Brazilian music",), "Música popular brasileira: sophisticated Brazilian pop after bossa "
+         "nova."),
+        ("Afoxe", ("Brazilian music",), "Afro-Brazilian carnival music from Bahia."),
+        ("Axe", ("Brazilian music",), "Upbeat carnival pop from Salvador, Bahia."),
+        ("Batucada", ("Samba",), "Percussion-only samba played by large drum groups."),
+        ("Caribbean music", ("Regional & Traditional",), "Music from the islands of the Caribbean."),
+        ("Arabic music", ("Regional & Traditional",), "Music of the Arab world, built on maqam modes."),
+        ("Arabic folk", ("Arabic music", "Folk"), "Traditional songs of the Arab world."),
+        ("Kurdish music", ("Regional & Traditional",), "Music of the Kurdish people."),
+        ("Turkish folk", ("Folk", "Regional & Traditional"), "Traditional music of Anatolia."),
+        ("Irish folk", ("Celtic",), "Traditional songs and dance tunes of Ireland."),
+        ("Celtic folk", ("Celtic",), "Folk music of the Celtic nations."),
+        ("African folk", ("Folk", "Regional & Traditional"), "Traditional music of African communities."),
+        ("Japanese folk", ("Folk", "Regional & Traditional"), "Traditional songs of Japan."),
+        ("Hispanic American music", ("Latin",), "Music of Hispanic communities in the United States."),
+        ("Mariachi", ("Latin",), "Mexican ensemble music of violins, trumpets and guitars."),
+        ("Bolero", ("Latin",), "Slow, romantic Latin ballads."),
+        ("South African music", ("Regional & Traditional",), "Popular and traditional music of South "
+         "Africa."),
+        ("Isicathamiya", ("South African music",), "Soft, close-harmony Zulu a cappella singing."),
+        ("Mbube", ("Isicathamiya",), "Powerful Zulu a cappella singing; the root of isicathamiya."),
+        ("Mbaqanga", ("South African music",), "Driving South African township pop with bass and "
+         "guitar."),
+        ("Township jive", ("Mbaqanga",), "Bouncy South African township dance music."),
+        ("Famo", ("South African music",), "Accordion-led music from Lesotho and its migrant workers."),
+        ("Soukous", ("Regional & Traditional",), "Congolese dance music of fast, ringing guitars."),
+        ("Worldbeat", ("Regional & Traditional", "Pop"), "Western pop blended with music from around the "
+         "world."),
+        ("Chanson", ("Regional & Traditional", "Singer-Songwriter"), "French song centred on lyrics and "
+         "delivery."),
+        ("Chanson réaliste", ("Chanson",), "1920s–40s French songs of hard lives in the city."),
+        # Stage & screen
+        ("Film soundtrack", ("Stage & Screen",), "Music from a film, both score and songs."),
+        ("Television music", ("Stage & Screen",), "Theme tunes and music written for television."),
+        ("Spaghetti western", ("Film score",), "Twangy, operatic scores for 1960s Italian westerns."),
+        ("Cabaret", ("Stage & Screen",), "Intimate, theatrical songs for nightclub performance."),
+        ("Music hall", ("Stage & Screen",), "British popular theatre songs of the Victorian and Edwardian "
+         "eras."),
+        # Spoken word
+        ("Interview", ("Spoken Word",), "Recorded conversations and interviews."),
+        ("Poetry", ("Spoken Word",), "Poems read aloud."),
+        ("Beat poetry", ("Poetry",), "Readings by the Beat writers, often with jazz."),
+        ("Satire", ("Comedy",), "Humour that mocks its targets."),
+        ("Musical parody", ("Comedy",), "Songs that spoof other songs and styles."),
+        # Experimental and ambient
+        ("Field recording", ("Experimental",), "Sounds recorded outside the studio, as they happen."),
+        ("Nature recordings", ("Field recording", "New Age"), "Recordings of natural places and "
+         "weather."),
+        ("Animal sounds", ("Nature recordings",), "Recordings of birds, whales and other animals."),
+        ("Soundscape", ("Ambient", "Experimental"), "Immersive pieces built from environmental sound."),
+        ("Plunderphonics", ("Sound collage",), "Music built from recognisable samples of other "
+         "recordings."),
+        ("Comfy synth", ("Electronic", "Ambient"), "Warm, gentle, homemade-sounding synthesizer music."),
+        ("Sequencer & tracker", ("Electronic",), "Music made in tracker software, from the demoscene and "
+         "games."),
+        ("Moogsploitation", ("Electronic", "Easy Listening"), "1960s–70s cover albums played on Moog "
+         "synthesizers."),
+        ("Indietronica", ("Electronic", "Indie pop"), "Indie songwriting with electronic production."),
+        # Pop and vocal
+        ("Adult contemporary", ("Pop", "Easy Listening"), "Soft, polished pop for grown-up radio."),
+        ("Electropop", ("Synth-pop",), "Pop built mainly on synthesizers and drum machines."),
+        ("Brill Building", ("Pop",), "Early-1960s New York songwriting factory pop."),
+        ("Vocal group", ("Pop",), "Groups built around blended voices."),
+        ("Close harmony", ("Vocal group",), "Singers in tightly voiced harmony."),
+        ("Doo-wop", ("Vocal group", "R&B & Soul"), "1950s vocal-group R&B of harmonies and nonsense "
+         "syllables."),
+        ("Standards", ("Vocal jazz", "Easy Listening"), "Classic popular songs from the Great American "
+         "Songbook."),
+        ("Hi-NRG", ("Dance",), "Fast, high-energy 1980s club music."),
+        ("Boogie", ("Funk", "Dance"), "Early-1980s post-disco dance-funk."),
+        ("Minneapolis sound", ("Funk", "Pop"), "Prince's mix of funk, synths and rock."),
+        ("Motown", ("Soul",), "Detroit soul with pop hooks, from the Motown label."),
+        ("Motown sound", ("Soul",), "Detroit soul with pop hooks, from the Motown label."),
+        ("Ragtime", ("Jazz",), "Syncopated piano music from around 1900."),
+        ("Christmas music", (), "Songs and pieces for the Christmas season."),
+        # Rock and its scenes
+        ("Beat", ("Rock", "Pop"), "Early-1960s British guitar pop inspired by rock and roll."),
+        ("Merseybeat", ("Beat",), "Beat music from Liverpool."),
+        ("Freakbeat", ("Beat", "Psychedelia"), "Harder, fuzzier mid-1960s British beat."),
+        ("Rockabilly", ("Rock and roll", "Country"), "1950s rock and roll with a country twang."),
+        ("AOR", ("Rock",), "Album-oriented rock: polished, melodic rock built for FM radio."),
+        ("Heartland rock", ("Rock",), "Plain-spoken American rock about ordinary lives."),
+        ("Jersey Shore sound", ("Heartland rock",), "Bar-band rock from the New Jersey shore, with sax and "
+         "big choruses."),
+        ("Big music", ("Alternative rock",), "Anthemic, widescreen 1980s British and Irish rock."),
+        ("Baggy", ("Alternative rock", "Dance"), "Manchester's late-1980s mix of indie guitar and dance "
+         "beats."),
+        ("Grebo", ("Alternative rock",), "Scruffy, sample-heavy late-1980s British indie."),
+        ("C86", ("Indie pop",), "Jangly mid-1980s British indie pop."),
+        ("Paisley Underground", ("Neo-psychedelia", "Alternative rock"), "1980s Los Angeles bands reviving "
+         "1960s psychedelia."),
+        ("Garage psych", ("Garage rock", "Psychedelic rock"), "Raw 1960s garage bands going "
+         "psychedelic."),
+        ("Heavy psych", ("Psychedelic rock", "Hard rock"), "Loud, fuzzy, riff-heavy psychedelic rock."),
+        ("Vocal surf", ("Surf rock", "Pop"), "Surf music with sunny vocal harmonies."),
+        ("Neo-prog", ("Progressive rock",), "1980s revival of 1970s progressive rock."),
+        ("Symphonic prog", ("Progressive rock",), "Progressive rock with orchestral grandeur."),
+        ("Noise rock", ("Alternative rock", "Industrial & Noise"), "Rock built on abrasive noise and "
+         "distortion."),
+        ("Pigfuck", ("Noise rock",), "Ugly, confrontational 1980s American noise rock."),
+        ("Post-hardcore", ("Hardcore punk",), "Hardcore that grew more complex and experimental."),
+        ("Sass", ("Post-hardcore",), "Flamboyant, spazzy post-hardcore."),
+        ("Crossover thrash", ("Thrash metal", "Hardcore punk"), "Hardcore punk and thrash metal "
+         "combined."),
+        ("Dance-punk", ("Post-punk", "Dance"), "Post-punk with dance rhythms."),
+        ("Coldwave", ("Post-punk",), "Cold, minimal French and Belgian post-punk."),
+        ("Ethereal wave", ("Post-punk", "Dream pop"), "Gothic rock's dreamy, atmospheric side."),
+        ("Digital fusion", ("Jazz fusion",), "1980s fusion played with digital synthesizers."),
+        ("Nashville sound", ("Country",), "Late-1950s country smoothed with strings and backing "
+         "choirs."),
+        ("Countrypolitan", ("Nashville sound",), "Lush, orchestrated late-1960s country."),
+        ("Western", ("Country",), "Cowboy songs and western swing."),
+        ("Dirty South", ("Southern hip hop",), "Heavy, bass-driven hip hop from the American South."),
     ],
     "book": [
         ("Classics", ("Literary Fiction",), "Long-established works still read generations later."),
@@ -588,8 +742,21 @@ SUB = {
         ("Deck-builder", ("Strategy",), "Build a deck of cards as you play."),
         ("Card game", ("Strategy",), "Games played with collectible or fixed decks of cards."),
         ("Party", ("Rhythm & Music",), "Light multiplayer games for groups."),
+        ("Science fiction", (), "Games set in the future, in space, or among aliens and advanced "
+         "technology."),
+        ("Fantasy", (), "Games set in worlds of magic, myth and monsters."),
     ],
 }
+
+
+# Overarching genres added after the first release, so older catalogs get them too.
+ADDED_TOP = {5: [("book", "Adventure"), ("book", "Nonfiction")]}
+
+# Words that don't change a genre's meaning when filing it: "African Folk Music" is
+# filed like "African Folk", "Rock 'N' Roll" like "Rock and roll".
+GENERIC_ENDINGS = {"music", "musics", "musik", "musique", "song", "songs"}
+# Words that mean "a later wave of": "Space Rock Revival" goes under Space rock.
+REVIVAL_ENDINGS = {"revival", "revivalism"}
 
 
 def _key(name):
@@ -600,6 +767,12 @@ def _key(name):
 def top_level(media_type):
     """[(name, description)] for a type's starter overarching genres."""
     return [(name, desc) for name, desc, _ in TOP.get(media_type, [])]
+
+
+def added_top(version):
+    """[(media_type, name, description)] for overarching genres added in that schema version."""
+    descs = {(t, name): desc for t, entries in TOP.items() for name, desc, _ in entries}
+    return [(t, name, descs[(t, name)]) for t, name in ADDED_TOP.get(version, [])]
 
 
 def aliases(media_type) -> dict:
