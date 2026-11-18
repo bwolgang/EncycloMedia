@@ -184,7 +184,9 @@ def main(argv=None):
 
     co = sub.add_parser("collect", help="add items to a collection (created if it doesn't exist)")
     co.add_argument("name", help='collection name, e.g. "Ben\'s Top Tens"')
-    co.add_argument("ids", type=int, nargs="+", help="item ids, in ranking order")
+    co.add_argument("ids", type=int, nargs="*", help="item ids, in ranking order")
+    co.add_argument("--description", help="set the collection's description")
+    co.add_argument("--tags", help='set its tags, comma separated, e.g. "favourites, all-time"')
 
     sv = sub.add_parser("serve", help="start the web interface")
     sv.add_argument("--host", default="127.0.0.1")
@@ -371,6 +373,11 @@ def main(argv=None):
                 found = cat.collection_by_name(args.name) or sys.exit(f"No collection called {args.name!r}.")
                 col = cat.get_collection(found["id"])
                 print(col["name"] + (f" - {col['description']}" if col["description"] else ""))
+                if col["tags"]:
+                    print("  Tags: " + ", ".join(col["tags"]))
+                genres = cat.collection_genres(col["id"])
+                if genres:
+                    print("  Genres: " + ", ".join(f"{g['name']} ({g['count']})" for g in genres))
                 for t in MEDIA_TYPES:
                     group = [i for i in col["items"] if i["media_type"] == t]
                     if group:
@@ -381,13 +388,19 @@ def main(argv=None):
                     print("  (empty)")
             else:
                 for c in cat.collections():
-                    print(f"  {c['name']}  ({c['total']} item{'s' if c['total'] != 1 else ''})")
+                    print(f"  {c['name']}  ({c['total']} item{'s' if c['total'] != 1 else ''})"
+                          + (f"  #{' #'.join(c['tags'])}" if c["tags"] else ""))
                 if not cat.collections():
                     print("No collections yet.")
 
         elif args.cmd == "collect":
             found = cat.collection_by_name(args.name)
             cid = found["id"] if found else cat.create_collection(args.name)
+            if args.description is not None or args.tags is not None:
+                col = cat.get_collection(cid)
+                cat.update_collection(cid, col["name"],
+                                      col["description"] if args.description is None else args.description,
+                                      ", ".join(col["tags"]) if args.tags is None else args.tags)
             added = sum(cat.add_to_collection(cid, i) for i in args.ids)
             print(f"Added {added} item{'s' if added != 1 else ''} to {cat.get_collection(cid)['name']}.")
 

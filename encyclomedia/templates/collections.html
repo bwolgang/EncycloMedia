@@ -16,9 +16,15 @@
   .counts b { font-weight: 600; }
   .new { background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; padding: 16px; margin-bottom: 22px; }
   .new h2 { font-size: 15px; margin: 0 0 10px; }
-  .new form { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; }
+  .new form { display: grid; grid-template-columns: 1fr 1.6fr 1fr auto; gap: 8px; }
+  .tagbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+  .chip .count { font-size: 11px; opacity: .7; }
+  .col .tags, .col .genres { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .col .tags span { font-size: 12px; color: var(--accent); }
+  .col .genres span { font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--chip);
+                      border: 1px solid var(--line); color: var(--ink); }
   .empty { color: var(--muted); font-size: 14px; }
-  @media (max-width: 640px) { .new form { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) { .new form { grid-template-columns: 1fr; } }
 </style>
 {% endblock %}
 {% block content %}
@@ -30,9 +36,23 @@
   <form method="post" action="{{ url_for('collections_page') }}">
     <input name="name" required placeholder="Name, e.g. Ben's Top Tens" aria-label="Collection name">
     <input name="description" placeholder="Description (optional)" aria-label="Description">
+    <input name="tags" placeholder="Tags (optional)" aria-label="Tags" list="collectionTags" autocomplete="off">
     <button class="primary" type="submit">Create</button>
+    <datalist id="collectionTags">{% for t in all_tags %}<option value="{{ t.name }}">{% endfor %}</datalist>
   </form>
 </section>
+
+{% if all_tags %}
+<div class="tagbar">
+  Tags:
+  <a class="chip {{ 'active' if not tag }}" href="{{ url_for('collections_page') }}">All <span class="count">{{ total }}</span></a>
+  {% for t in all_tags %}
+    {% set on = tag and t.name|lower == tag|lower %}
+    <a class="chip {{ 'active' if on }}" href="{{ url_for('collections_page') if on else url_for('collections_page', tag=t.name) }}">#{{ t.name }}
+      <span class="count">{{ t.count }}</span>{% if on %} ✕{% endif %}</a>
+  {% endfor %}
+</div>
+{% endif %}
 
 {% if collections %}
 <div class="grid">
@@ -44,7 +64,12 @@
     </div>
     <h2>{{ c.name }}</h2>
     {% if c.description %}<p>{{ c.description }}</p>{% endif %}
-    <div class="counts">
+    {% if c.genres %}
+    <div class="genres">{% for g in c.genres[:4] %}<span>{{ g.name }}</span>{% endfor %}
+      {% if c.genres|length > 4 %}<span>+{{ c.genres|length - 4 }}</span>{% endif %}</div>
+    {% endif %}
+    {% if c.tags %}<div class="tags">{% for t in c.tags %}<span>#{{ t }}</span>{% endfor %}</div>{% endif %}
+    <div class="counts" style="margin-top:8px">
       {% if not c.total %}Empty{% endif %}
       {% for t in MEDIA_TYPES if c.counts.get(t) %}
         <span><b class="t-{{ t }}">{{ c.counts[t] }}</b> {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] ~ ('' if c.counts[t] == 1 else 's') }}</span>
@@ -53,6 +78,8 @@
   </a>
   {% endfor %}
 </div>
+{% elif tag %}
+  <p class="empty">No collections are tagged #{{ tag }}. <a href="{{ url_for('collections_page') }}">Show all</a></p>
 {% else %}
   <p class="empty">No collections yet. Create one above.</p>
 {% endif %}

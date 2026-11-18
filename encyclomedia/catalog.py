@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS collections (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
     description TEXT,
+    tags        TEXT,               -- comma separated, e.g. "favourites, all-time"
     created_at  TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS collection_items (
@@ -296,6 +297,8 @@ class Catalog:
         for col, ddl in (("extra", "TEXT NOT NULL DEFAULT '{}'"), ("extra_text", "TEXT"), ("updated_at", "TEXT")):
             if col not in cols:  # database created by the original single-file script
                 self.conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
+        if "tags" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(collections)")}:
+            self.conn.execute("ALTER TABLE collections ADD COLUMN tags TEXT")  # collections made before tags
         if version < SCHEMA_VERSION:
             self.conn.executescript(
                 "DROP TRIGGER IF EXISTS items_ai; DROP TRIGGER IF EXISTS items_ad;"
@@ -782,16 +785,45 @@ class Catalog:
             raise ValueError(f"You already have a collection called “{clash['name']}”.")
         return name
 
-    def create_collection(self, name, description=None) -> int:
-        cur = self.conn.execute("INSERT INTO collections (name, description) VALUES (?, ?)",
-                                (self._collection_name(name), _clean(description)))
+    @staticmethod
+    def _tag_text(tags) -> str | None:
+        """'Favourites, all-time,favourites' -> 'Favourites, all-time' (no repeats, order kept)."""
+        return ", ".join(split_genres(tags)) or None
+
+    @staticmethod
+    def _collection_dict(row) -> dict:
+        col = dict(row)
+        col["tags"] = split_genres(col.get("tags"))
+        return col
+
+    def create_collection(self, name, description=None, tags=None) -> int:
+        cur = self.conn.execute("INSERT INTO collections (name, description, tags) VALUES (?, ?, ?)",
+                                (self._collection_name(name), _clean(description), self._tag_text(tags)))
         self.conn.commit()
         return cur.lastrowid
 
-    def update_collection(self, collection_id, name, description=None) -> None:
-        self.conn.execute("UPDATE collections SET name = ?, description = ? WHERE id = ?",
-                          (self._collection_name(name, collection_id), _clean(description), collection_id))
+    def update_collection(self, collection_id, name, description=None, tags=None) -> None:
+        self.conn.execute("UPDATE collections SET name = ?, description = ?, tags = ? WHERE id = ?",
+                          (self._collection_name(name, collection_id), _clean(description),
+                           self._tag_text(tags), collection_id))
         self.conn.commit()
+
+    def collection_genres(self, collection_id) -> list[dict]:
+        """The genres of a collection's items, with how many items have each, most common first."""
+        rows = self.conn.execute(
+            "SELECT g.name, COUNT(*) AS count FROM collection_items ci "
+            "JOIN item_genres ig ON ig.item_id = ci.item_id JOIN genres g ON g.id = ig.genre_id "
+            "WHERE ci.collection_id = ? GROUP BY g.id ORDER BY count DESC, g.name COLLATE NOCASE",
+            (collection_id,))
+        return [dict(r) for r in rows]
+
+    def collection_tags(self) -> list[dict]:
+        """Every tag used on a collection, with how many collections have it."""
+        counts: dict[str, dict] = {}
+        for (text,) in self.conn.execute("SELECT tags FROM collections"):
+            for tag in split_genres(text):
+                counts.setdefault(genre_key(tag), {"name": tag, "count": 0})["count"] += 1
+        return sorted(counts.values(), key=lambda t: (-t["count"], sort_name(t["name"])))
 
     def delete_collection(self, collection_id) -> bool:
         """Delete a collection. The items themselves stay in the catalog."""
@@ -802,7 +834,7 @@ class Catalog:
     def collection_by_name(self, name) -> dict | None:
         row = self.conn.execute("SELECT * FROM collections WHERE name = ? COLLATE NOCASE",
                                 (" ".join(str(name or "").split()),)).fetchone()
-        return dict(row) if row else None
+        return self._collection_dict(row) if row else None
 
     def get_collection(self, collection_id) -> dict | None:
         """A collection with its items in order. Each item gets `rank`: its place among
@@ -810,7 +842,7 @@ class Catalog:
         row = self.conn.execute("SELECT * FROM collections WHERE id = ?", (collection_id,)).fetchone()
         if row is None:
             return None
-        col = dict(row)
+        col = self._collection_dict(row)
         items, ranks = [], {}
         for r in self.conn.execute("SELECT item_id FROM collection_items WHERE collection_id = ? "
                                    "ORDER BY position, added_at", (collection_id,)):
@@ -822,11 +854,15 @@ class Catalog:
         col["counts"] = ranks
         return col
 
-    def collections(self) -> list[dict]:
-        """Every collection, alphabetically, with item counts per media type and a few covers."""
+    def collections(self, tag=None) -> list[dict]:
+        """Every collection (or those with `tag`), alphabetically, with item counts per
+        media type, a few covers, and its most common genres."""
         out = []
         for row in self.conn.execute("SELECT * FROM collections"):
-            col = dict(row)
+            col = self._collection_dict(row)
+            if tag and genre_key(tag) not in {genre_key(t) for t in col["tags"]}:
+                continue
+            col["genres"] = self.collection_genres(col["id"])
             members = self.conn.execute(
                 "SELECT i.media_type, i.extra FROM collection_items ci JOIN items i ON i.id = ci.item_id "
                 "WHERE ci.collection_id = ? ORDER BY ci.position", (col["id"],)).fetchall()
@@ -888,7 +924,7 @@ class Catalog:
     def collections_for_item(self, item_id) -> list[dict]:
         rows = self.conn.execute("SELECT c.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id "
                                  "WHERE ci.item_id = ?", (item_id,))
-        return sorted((dict(r) for r in rows), key=lambda c: sort_name(c["name"]))
+        return sorted((self._collection_dict(r) for r in rows), key=lambda c: sort_name(c["name"]))
 
     # ------------------------------------------------------------------ filing creators
     def _sort_overrides(self) -> dict[str, str]:

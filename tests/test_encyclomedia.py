@@ -1721,3 +1721,85 @@ def test_cli_collections(favs, capsys):
     out = capsys.readouterr().out
     assert "Added 3 items to Ben's Top Tens." in out
     assert "1. The Hobbit - J.R.R. Tolkien" in out and "2. Dune" in out and "1. Kind of Blue" in out
+
+
+# --------------------------------------------------------------------------- collection description, genres, tags
+def test_collection_tags_genres_and_description(tmp_path):
+    cat = Catalog(tmp_path / "ct.db")
+    dune = cat.add("book", "Dune", genre="Science fiction, Space opera")
+    swim = cat.add("music", "Swimming", genre="Hip-Hop, Jazz rap")
+    tpab = cat.add("music", "To Pimp a Butterfly", genre="Hip-Hop, Jazz rap, Funk")
+    arrival = cat.add("movie", "Arrival", genre="Science fiction, Drama")
+    top = cat.create_collection("Ben's Top Tens", "My favourites\nacross everything", "favourites, All-time, favourites")
+    for i in (dune, swim, tpab, arrival):
+        cat.add_to_collection(top, i)
+    col = cat.get_collection(top)
+    assert col["tags"] == ["favourites", "All-time"] and col["description"] == "My favourites\nacross everything"
+    assert cat.collection_genres(top)[:3] == [{"name": "Hip-Hop", "count": 2}, {"name": "Jazz rap", "count": 2},
+                                             {"name": "Science fiction", "count": 2}]
+    road = cat.create_collection("Road trip", tags="driving, favourites")
+    assert [c["name"] for c in cat.collections(tag="FAVOURITES")] == ["Ben's Top Tens", "Road trip"]
+    assert [c["name"] for c in cat.collections(tag="driving")] == ["Road trip"]
+    assert cat.collection_tags()[0] == {"name": "favourites", "count": 2}
+    cat.update_collection(road, "Road trip", "Songs for the car", "")
+    assert cat.get_collection(road)["tags"] == [] and cat.get_collection(road)["description"] == "Songs for the car"
+
+
+def test_collections_made_before_tags_are_upgraded(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("CREATE TABLE collections (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, "
+                      "description TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);"
+                      "INSERT INTO collections (name) VALUES ('Old list');")
+    old.close()
+    cat = Catalog(path)
+    cid = cat.collection_by_name("old list")["id"]
+    cat.update_collection(cid, "Old list", None, "vintage")
+    assert cat.get_collection(cid)["tags"] == ["vintage"]
+
+
+def test_collection_pages_show_tags_genres_description(tmp_path):
+    app = create_app(tmp_path / "w.db")
+    app.testing = True
+    client = app.test_client()
+    cat = Catalog(tmp_path / "w.db")
+    swim = cat.add("music", "Swimming", genre="Hip-Hop, Jazz rap")
+    dune = cat.add("book", "Dune", genre="Science fiction")
+    client.post("/collections", data={"name": "Ben's Top Tens", "description": "", "tags": "favourites, all-time"})
+    cid = cat.collection_by_name("Ben's Top Tens")["id"]
+    for i in (swim, dune):
+        cat.add_to_collection(cid, i)
+
+    page = client.get(f"/collections/{cid}").get_data(as_text=True)
+    assert "+ Add a description" in page and "Edit details" in page
+    assert ">#favourites</a>" in page and 'href="/collections?tag=favourites"' in page
+    assert re.search(r"Hip-Hop <span class=\"count\">1</span>", page)
+    # Genre chip filters the collection's items.
+    page = client.get(f"/collections/{cid}?genre=Science+fiction").get_data(as_text=True)
+    assert ">Dune</a>" in page and ">Swimming</a>" not in page and "Showing the 1 item in <b>Science fiction</b>" in page
+
+    client.post(f"/collections/{cid}/edit", data={"name": "Ben's Top Tens", "description": "My all-time favourites",
+                                                  "tags": "favourites, all-time, 2026"})
+    page = client.get(f"/collections/{cid}").get_data(as_text=True)
+    assert '<p class="desc">My all-time favourites</p>' in page and ">#2026</a>" in page
+
+    listing = client.get("/collections").get_data(as_text=True)
+    assert "<span>#favourites</span>" in listing and "<span>Hip-Hop</span>" in listing
+    assert re.search(r'href="/collections\?tag=favourites">#favourites\s*<span class="count">1</span>', listing)
+    client.post("/collections", data={"name": "Road trip", "tags": "driving"})
+    filtered = client.get("/collections?tag=driving").get_data(as_text=True)
+    assert "Road trip" in filtered and "<h2>Ben&#39;s Top Tens</h2>" not in filtered
+    assert "No collections are tagged #nothing." in client.get("/collections?tag=nothing").get_data(as_text=True)
+
+
+def test_cli_collection_tags(tmp_path, capsys):
+    from encyclomedia.__main__ import main
+    db = str(tmp_path / "c.db")
+    main(["--db", db, "--no-semantic", "add", "music", "Swimming", "--genre", "Hip-Hop"])
+    main(["--db", db, "--no-semantic", "collect", "Ben's Top Tens", "1", "--description", "Favourites",
+          "--tags", "favourites, all-time"])
+    main(["--db", db, "--no-semantic", "collections", "--name", "Ben's Top Tens"])
+    main(["--db", db, "--no-semantic", "collections"])
+    out = capsys.readouterr().out
+    assert "Ben's Top Tens - Favourites" in out and "Tags: favourites, all-time" in out
+    assert "Genres: Hip-Hop (1)" in out and "#favourites #all-time" in out

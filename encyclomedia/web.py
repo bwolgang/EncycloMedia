@@ -462,13 +462,16 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         cat = catalog()
         if request.method == "POST":
             try:
-                cid = cat.create_collection(request.form.get("name"), request.form.get("description"))
+                cid = cat.create_collection(request.form.get("name"), request.form.get("description"),
+                                            request.form.get("tags"))
                 flash(f"Created “{cat.get_collection(cid)['name']}”. Search below to add items.", "ok")
                 return redirect(url_for("collection_page", collection_id=cid))
             except ValueError as e:
                 flash(str(e), "error")
                 return redirect(url_for("collections_page"))
-        return render_template("collections.html", collections=cat.collections())
+        tag = request.args.get("tag", "").strip() or None
+        return render_template("collections.html", collections=cat.collections(tag=tag), tag=tag,
+                               all_tags=cat.collection_tags(), total=len(cat.collections()))
 
     @app.get("/collections/<int:collection_id>")
     def collection_page(collection_id):
@@ -482,14 +485,22 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         elif add_type:
             results = cat.list(add_type)[:50]
         in_it = {i["id"] for i in col["items"]}
-        return render_template("collection.html", col=col, q=q, add_type=add_type, results=results, in_it=in_it)
+        # ?genre=Rock shows only the collection's items in that genre (ranks stay as they are).
+        genre = request.args.get("genre", "").strip() or None
+        shown = col["items"]
+        if genre:
+            shown = [i for i in shown if genre_key(genre) in {genre_key(g) for g in i["genres"]}]
+        return render_template("collection.html", col=col, q=q, add_type=add_type, results=results, in_it=in_it,
+                               genres=cat.collection_genres(collection_id), genre=genre, shown=shown,
+                               all_tags=[t["name"] for t in cat.collection_tags()])
 
     @app.post("/collections/<int:collection_id>/edit")
     def collection_edit(collection_id):
         cat = catalog()
         cat.get_collection(collection_id) or abort(404)
         try:
-            cat.update_collection(collection_id, request.form.get("name"), request.form.get("description"))
+            cat.update_collection(collection_id, request.form.get("name"), request.form.get("description"),
+                                  request.form.get("tags"))
             flash("Saved.", "ok")
         except ValueError as e:
             flash(str(e), "error")

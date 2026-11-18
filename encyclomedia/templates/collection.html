@@ -10,7 +10,18 @@
   .counts { font-size: 14px; color: var(--muted); }
   details.manage { font-size: 14px; }
   details.manage summary { cursor: pointer; color: var(--accent); }
-  details.manage form { display: grid; gap: 8px; margin-top: 10px; min-width: 280px; }
+  details.manage form { display: grid; gap: 10px; margin-top: 10px; min-width: 300px; }
+  details.manage label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
+  details.manage .hint { font-size: 11px; opacity: .8; }
+  details.manage[open] { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .desc { white-space: pre-wrap; max-width: 680px; }
+  .add-desc a { font-size: 14px; }
+  .facets { display: grid; gap: 8px; margin-top: 14px; }
+  .facet { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .facet-label { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); width: 64px; }
+  .chip .count { font-size: 11px; opacity: .7; }
+  .chip.tag { background: transparent; }
+  .filtering { font-size: 14px; color: var(--muted); margin: 0 0 10px; }
   details.manage .danger-zone { margin-top: 10px; }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 26px; align-items: start; margin-top: 18px; }
   .group h2 { display: flex; align-items: baseline; gap: 8px; font-family: Georgia, serif; font-size: 20px; margin: 18px 0 8px; }
@@ -58,18 +69,24 @@
 <div class="head">
   <div>
     <h1>{{ col.name }}</h1>
-    {% if col.description %}<p class="desc">{{ col.description }}</p>{% endif %}
+    {% if col.description %}<p class="desc">{{ col.description }}</p>
+    {% else %}<p class="desc add-desc"><a href="#edit" onclick="document.getElementById('edit').open = true">+ Add a description</a></p>{% endif %}
     <div class="counts">
       {{ col['items']|length }} item{{ '' if col['items']|length == 1 else 's' }}
       {% for t in MEDIA_TYPES if col.counts.get(t) %} · {{ col.counts[t] }} {{ 'albums' if t == 'music' and col.counts[t] != 1 else ('album' if t == 'music' else ITEM_NOUN[t] ~ ('' if col.counts[t] == 1 else 's')) }}{% endfor %}
     </div>
   </div>
-  <details class="manage">
-    <summary>Rename or delete</summary>
+  <details class="manage" id="edit">
+    <summary>Edit details</summary>
     <form method="post" action="{{ url_for('collection_edit', collection_id=col.id) }}">
-      <input name="name" value="{{ col.name }}" required aria-label="Name">
-      <input name="description" value="{{ col.description or '' }}" placeholder="Description (optional)" aria-label="Description">
-      <button type="submit">Save</button>
+      <label>Name <input name="name" value="{{ col.name }}" required></label>
+      <label>Description
+        <textarea name="description" rows="3" placeholder="What's this collection about?">{{ col.description or '' }}</textarea></label>
+      <label>Tags <span class="hint">separate with commas</span>
+        <input name="tags" value="{{ col.tags|join(', ') }}" list="collectionTags" autocomplete="off"
+               placeholder="e.g. favourites, all-time"></label>
+      <datalist id="collectionTags">{% for t in all_tags %}<option value="{{ t }}">{% endfor %}</datalist>
+      <button class="primary" type="submit">Save</button>
     </form>
     <form class="danger-zone" method="post" action="{{ url_for('collection_delete', collection_id=col.id) }}"
           data-msg="Delete the collection “{{ col.name }}”? The items stay in your catalog."
@@ -79,14 +96,41 @@
   </details>
 </div>
 
+{% if col.tags or genres %}
+<div class="facets">
+  {% if col.tags %}
+  <div class="facet">
+    <span class="facet-label">Tags</span>
+    {% for t in col.tags %}<a class="chip tag" href="{{ url_for('collections_page', tag=t) }}"
+       title="All collections tagged {{ t }}">#{{ t }}</a>{% endfor %}
+  </div>
+  {% endif %}
+  {% if genres %}
+  <div class="facet">
+    <span class="facet-label">Genres</span>
+    {% for g in genres %}
+      {% set on = genre and g.name|lower == genre|lower %}
+      <a class="chip {{ 'active' if on }}" title="{{ 'Show all items' if on else 'Show only ' ~ g.name }}"
+         href="{{ url_for('collection_page', collection_id=col.id) if on else url_for('collection_page', collection_id=col.id, genre=g.name) }}">
+        {{ g.name }} <span class="count">{{ g.count }}</span>{% if on %} ✕{% endif %}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="layout">
   <div>
+    {% if genre %}
+      <p class="filtering">Showing the {{ shown|length }} item{{ '' if shown|length == 1 else 's' }} in <b>{{ genre }}</b>.
+        <a href="{{ url_for('collection_page', collection_id=col.id) }}">Show all</a></p>
+    {% endif %}
     {% if not col['items'] %}
       <p class="empty">This collection is empty. Use “Add to this collection” to find items, or add one from any
         item's page.</p>
     {% endif %}
     {% for t in MEDIA_TYPES %}
-      {% set group = col['items']|selectattr('media_type', 'equalto', t)|list %}
+      {% set group = shown|selectattr('media_type', 'equalto', t)|list %}
       {% if group %}
       <section class="group">
         <h2 class="t-{{ t }}">{{ TYPE_TITLE[t] }} <span class="n">{{ group|length }}</span></h2>

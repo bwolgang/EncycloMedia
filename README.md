@@ -71,11 +71,20 @@ Your own lists of items from across your catalog, such as "Ben's Top Tens". The 
 - **Adding items:** use **Add to this collection** on the collection's page (search, or pick a media type to
   browse), or the **Collections** section on any item's details page (pick a collection, or name a new one).
   New items go to the end of their type's list.
+- **Description:** shown under the collection's name. Add or change it in **Edit details** on the collection's
+  page (a "+ Add a description" link appears when it's empty), or when creating the collection.
+- **Genres:** each collection lists the genres of its items, with how many items have each, e.g. Hip-Hop 2.
+  Click a genre to show only those items, and click it again to show everything. Collection cards on the
+  Collections page show their main genres.
+- **Tags:** give a collection tags such as `favourites, all-time` (in Edit details, or when creating it). Tags
+  appear on the collection and its card. The tag bar on the Collections page shows only the collections with
+  that tag.
 - An item can be in any number of collections, and its details page lists them all.
 - **Rename or delete** a collection from its page. Deleting a collection never deletes items, and deleting an
   item removes it from its collections.
 - Command line: `collect "Ben's Top Tens" 3 1 2` adds items in ranking order, creating the collection if needed.
-  `collections` lists your collections, and `collections --name "Ben's Top Tens"` shows one ranked.
+  `collections` lists your collections, and `collections --name "Ben's Top Tens"` shows one ranked, with its tags
+  and genres. `collect "Ben's Top Tens" --description "..." --tags "favourites, all-time"` sets the description and tags.
 
 ### Circulation (lending)
 Each details page has a **Circulation** section showing whether the item is **Available** or **On loan**.
