@@ -63,6 +63,20 @@ The tabs along the top switch between **All** and a page for each media type:
 - An item's details page highlights its tab, and its breadcrumb and genre chips lead back to its type page.
 - Older links such as `/?type=book` redirect to the matching page.
 
+### Collections
+Your own lists of items from across your catalog, such as "Ben's Top Tens". The **Collections** page (header link,
+`/collections`) shows each collection with its covers and counts, plus a form to create a new one.
+- **A collection's page** groups its items into Books, Music, Movies and Games and **ranks each group** (1, 2, 3…).
+  Use ↑ ↓ to reorder within a group and ✕ to take an item out. The item stays in your catalog.
+- **Adding items:** use **Add to this collection** on the collection's page (search, or pick a media type to
+  browse), or the **Collections** section on any item's details page (pick a collection, or name a new one).
+  New items go to the end of their type's list.
+- An item can be in any number of collections, and its details page lists them all.
+- **Rename or delete** a collection from its page. Deleting a collection never deletes items, and deleting an
+  item removes it from its collections.
+- Command line: `collect "Ben's Top Tens" 3 1 2` adds items in ranking order, creating the collection if needed.
+  `collections` lists your collections, and `collections --name "Ben's Top Tens"` shows one ranked.
+
 ### Circulation (lending)
 Each details page has a **Circulation** section showing whether the item is **Available** or **On loan**.
 - **Lend it out:** enter the borrower (names you've lent to before are suggested), the date (today by default),

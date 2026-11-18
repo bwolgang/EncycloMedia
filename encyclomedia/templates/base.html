@@ -54,7 +54,12 @@
   .chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   header nav a { white-space: nowrap; }
   @media (max-width: 640px) { header nav { gap: 12px; font-size: 13px; } .brand { font-size: 19px; } }
-  @media (max-width: 480px) { header nav .wide { display: none; } }
+  /* Phones: logo on one row, links on a scrollable row below, so none get cut off. */
+  @media (max-width: 560px) {
+    header .wrap { height: auto; flex-wrap: wrap; row-gap: 6px; padding-top: 10px; padding-bottom: 8px; }
+    header nav { margin-left: 0; width: 100%; overflow-x: auto; scrollbar-width: none; gap: 16px; }
+    header nav::-webkit-scrollbar { display: none; }
+  }
   /* Media tabs: All / Books / Music / Movies / Games */
   .tabs { background: var(--panel); border-bottom: 1px solid var(--line); }
   .tabs .wrap { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; position: relative; }
@@ -78,8 +83,9 @@
   {% set tab = active_tab|default('') %}
   <nav>
     <a href="{{ url_for('genres_page') }}">Genres</a>
-    <a href="{{ url_for('artists_page') }}">Artists</a>
+    <a class="wide" href="{{ url_for('artists_page') }}">Artists</a>
     <a href="{{ url_for('loans_page') }}">Loans</a>
+    <a href="{{ url_for('collections_page') }}">Collections</a>
     <a href="{{ url_for('add', type=tab) if tab in TYPE_SLUG else url_for('add') }}">Add item</a>
     <a class="wide" href="{{ url_for('export_csv', type=tab) if tab in TYPE_SLUG else url_for('export_csv') }}">Export CSV</a>
   </nav>

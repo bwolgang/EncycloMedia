@@ -134,6 +134,22 @@ CREATE TABLE IF NOT EXISTS loans (
     notes       TEXT
 );
 CREATE INDEX IF NOT EXISTS loans_by_item ON loans(item_id);
+-- Collections: your own lists, e.g. "Ben's Top Tens". position orders the items;
+-- each media type is ranked separately within a collection.
+CREATE TABLE IF NOT EXISTS collections (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT,
+    created_at  TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS collection_items (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    item_id       INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    position      INTEGER NOT NULL,
+    added_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (collection_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS collection_items_by_item ON collection_items(item_id);
 """
 
 FTS_SCHEMA = """
@@ -754,6 +770,125 @@ class Catalog:
         for (name,) in self.conn.execute("SELECT borrower FROM loans ORDER BY loaned_on DESC, id DESC"):
             names.setdefault(name_key(name), name)
         return list(names.values())
+
+    # ------------------------------------------------------------------ collections
+    def _collection_name(self, name, exclude_id=None) -> str:
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise ValueError("Give the collection a name.")
+        clash = self.conn.execute("SELECT name FROM collections WHERE name = ? COLLATE NOCASE AND id IS NOT ?",
+                                  (name, exclude_id)).fetchone()
+        if clash:
+            raise ValueError(f"You already have a collection called “{clash['name']}”.")
+        return name
+
+    def create_collection(self, name, description=None) -> int:
+        cur = self.conn.execute("INSERT INTO collections (name, description) VALUES (?, ?)",
+                                (self._collection_name(name), _clean(description)))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_collection(self, collection_id, name, description=None) -> None:
+        self.conn.execute("UPDATE collections SET name = ?, description = ? WHERE id = ?",
+                          (self._collection_name(name, collection_id), _clean(description), collection_id))
+        self.conn.commit()
+
+    def delete_collection(self, collection_id) -> bool:
+        """Delete a collection. The items themselves stay in the catalog."""
+        cur = self.conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def collection_by_name(self, name) -> dict | None:
+        row = self.conn.execute("SELECT * FROM collections WHERE name = ? COLLATE NOCASE",
+                                (" ".join(str(name or "").split()),)).fetchone()
+        return dict(row) if row else None
+
+    def get_collection(self, collection_id) -> dict | None:
+        """A collection with its items in order. Each item gets `rank`: its place among
+        the collection's items of the same media type (your #1 book, #1 album...)."""
+        row = self.conn.execute("SELECT * FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        if row is None:
+            return None
+        col = dict(row)
+        items, ranks = [], {}
+        for r in self.conn.execute("SELECT item_id FROM collection_items WHERE collection_id = ? "
+                                   "ORDER BY position, added_at", (collection_id,)):
+            item = self.get(r["item_id"])
+            ranks[item["media_type"]] = ranks.get(item["media_type"], 0) + 1
+            item["rank"] = ranks[item["media_type"]]
+            items.append(item)
+        col["items"] = items
+        col["counts"] = ranks
+        return col
+
+    def collections(self) -> list[dict]:
+        """Every collection, alphabetically, with item counts per media type and a few covers."""
+        out = []
+        for row in self.conn.execute("SELECT * FROM collections"):
+            col = dict(row)
+            members = self.conn.execute(
+                "SELECT i.media_type, i.extra FROM collection_items ci JOIN items i ON i.id = ci.item_id "
+                "WHERE ci.collection_id = ? ORDER BY ci.position", (col["id"],)).fetchall()
+            col["counts"] = {}
+            for m in members:
+                col["counts"][m["media_type"]] = col["counts"].get(m["media_type"], 0) + 1
+            col["total"] = len(members)
+            col["covers"] = [c for c in (json.loads(m["extra"] or "{}").get("cover_url") for m in members) if c][:4]
+            out.append(col)
+        return sorted(out, key=lambda c: sort_name(c["name"]))
+
+    def add_to_collection(self, collection_id, item_id) -> bool:
+        """Add an item at the end of its media type's list. False if it was already there."""
+        if self.get(item_id) is None or not self.conn.execute(
+                "SELECT 1 FROM collections WHERE id = ?", (collection_id,)).fetchone():
+            raise ValueError("No such item or collection.")
+        if self.conn.execute("SELECT 1 FROM collection_items WHERE collection_id = ? AND item_id = ?",
+                             (collection_id, item_id)).fetchone():
+            return False
+        last = self.conn.execute("SELECT COALESCE(MAX(position), 0) FROM collection_items WHERE collection_id = ?",
+                                 (collection_id,)).fetchone()[0]
+        self.conn.execute("INSERT INTO collection_items (collection_id, item_id, position) VALUES (?, ?, ?)",
+                          (collection_id, item_id, last + 1))
+        self.conn.commit()
+        return True
+
+    def remove_from_collection(self, collection_id, item_id) -> bool:
+        cur = self.conn.execute("DELETE FROM collection_items WHERE collection_id = ? AND item_id = ?",
+                                (collection_id, item_id))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def move_in_collection(self, collection_id, item_id, direction) -> bool:
+        """Move an item one place up (-1) or down (+1) among the collection's items
+        of the same media type. False if it's already at that end."""
+        col = self.get_collection(collection_id)
+        if col is None:
+            return False
+        me = next((i for i in col["items"] if i["id"] == item_id), None)
+        if me is None:
+            return False
+        same = [i for i in col["items"] if i["media_type"] == me["media_type"]]
+        k = same.index(me) + (1 if direction > 0 else -1)
+        if not 0 <= k < len(same):
+            return False
+        other = same[k]
+        pos = dict(self.conn.execute("SELECT item_id, position FROM collection_items WHERE collection_id = ? "
+                                     "AND item_id IN (?, ?)", (collection_id, me["id"], other["id"])).fetchall())
+        if pos[me["id"]] == pos[other["id"]]:  # renumber first if positions ever tie
+            for n, it in enumerate(col["items"], 1):
+                self.conn.execute("UPDATE collection_items SET position = ? WHERE collection_id = ? AND item_id = ?",
+                                  (n, collection_id, it["id"]))
+            pos = {me["id"]: col["items"].index(me) + 1, other["id"]: col["items"].index(other) + 1}
+        self.conn.executemany("UPDATE collection_items SET position = ? WHERE collection_id = ? AND item_id = ?",
+                              [(pos[other["id"]], collection_id, me["id"]), (pos[me["id"]], collection_id, other["id"])])
+        self.conn.commit()
+        return True
+
+    def collections_for_item(self, item_id) -> list[dict]:
+        rows = self.conn.execute("SELECT c.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id "
+                                 "WHERE ci.item_id = ?", (item_id,))
+        return sorted((dict(r) for r in rows), key=lambda c: sort_name(c["name"]))
 
     # ------------------------------------------------------------------ filing creators
     def _sort_overrides(self) -> dict[str, str]:

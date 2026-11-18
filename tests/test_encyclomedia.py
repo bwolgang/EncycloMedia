@@ -1589,3 +1589,135 @@ def test_cli_lend_return(tmp_path, capsys):
     assert "back from Conor after 14 days" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="isn't on loan"):
         main(["--db", db, "--no-semantic", "return", "1"])
+
+
+# --------------------------------------------------------------------------- collections
+@pytest.fixture
+def favs(tmp_path):
+    c = Catalog(tmp_path / "col.db")
+    ids = {}
+    for media_type, title, creator in (("book", "Dune", "Frank Herbert"), ("book", "The Hobbit", "J.R.R. Tolkien"),
+                                       ("book", "Mythos", "Stephen Fry"), ("music", "Swimming", "Mac Miller"),
+                                       ("music", "Kind of Blue", "Miles Davis"), ("movie", "Arrival", "Denis Villeneuve"),
+                                       ("game", "Hades", "Supergiant Games")):
+        ids[title] = c.add(media_type, title, creator=creator)
+    return c, ids
+
+
+def test_collections_rank_each_media_type(favs):
+    cat, ids = favs
+    top = cat.create_collection("Ben's Top Tens", "My all-time favourites")
+    for t in ("Dune", "Swimming", "The Hobbit", "Hades", "Kind of Blue", "Mythos"):
+        assert cat.add_to_collection(top, ids[t])
+    assert not cat.add_to_collection(top, ids["Dune"])                       # already in it
+    ranked = lambda: [(i["title"], i["rank"]) for i in cat.get_collection(top)["items"]]
+    assert ranked() == [("Dune", 1), ("Swimming", 1), ("The Hobbit", 2), ("Hades", 1), ("Kind of Blue", 2),
+                        ("Mythos", 3)]
+    # Moving is within the item's own type: Mythos up past The Hobbit, skipping the music and game.
+    assert cat.move_in_collection(top, ids["Mythos"], -1)
+    books = [i["title"] for i in cat.get_collection(top)["items"] if i["media_type"] == "book"]
+    assert books == ["Dune", "Mythos", "The Hobbit"]
+    assert not cat.move_in_collection(top, ids["Dune"], -1)                   # already #1
+    assert cat.get_collection(top)["counts"] == {"book": 3, "music": 2, "game": 1}
+
+    assert cat.remove_from_collection(top, ids["Swimming"])
+    assert cat.remove(ids["Hades"])                                           # deleting an item leaves the list
+    left = cat.get_collection(top)["items"]
+    assert [(i["title"], i["rank"]) for i in left if i["media_type"] == "book"] == [("Dune", 1), ("Mythos", 2), ("The Hobbit", 3)]
+    assert [(i["title"], i["rank"]) for i in left if i["media_type"] == "music"] == [("Kind of Blue", 1)]
+    assert len(left) == 4
+    assert [c["name"] for c in cat.collections_for_item(ids["Dune"])] == ["Ben's Top Tens"]
+
+
+def test_collection_names(favs):
+    cat, ids = favs
+    cid = cat.create_collection("  Ben's   Top Tens ")
+    assert cat.get_collection(cid)["name"] == "Ben's Top Tens"
+    with pytest.raises(ValueError, match="already have a collection called “Ben's Top Tens”"):
+        cat.create_collection("ben's top tens")
+    with pytest.raises(ValueError, match="Give the collection a name"):
+        cat.create_collection(" ")
+    other = cat.create_collection("Road trip")
+    with pytest.raises(ValueError):
+        cat.update_collection(other, "BEN'S TOP TENS")
+    cat.update_collection(cid, "Ben's Top Tens", "Updated")
+    cat.add_to_collection(cid, ids["Dune"])
+    assert [c["name"] for c in cat.collections()] == ["Ben's Top Tens", "Road trip"]
+    assert cat.delete_collection(cid) and cat.get(ids["Dune"])                  # the item stays
+
+
+def test_collections_pages(favs):
+    cat, ids = favs
+    app = create_app(cat.db_path)
+    app.testing = True
+    client = app.test_client()
+    assert "No collections yet." in client.get("/collections").get_data(as_text=True)
+    assert 'href="/collections">Collections</a>' in client.get("/").get_data(as_text=True)
+
+    resp = client.post("/collections", data={"name": "Ben's Top Tens", "description": "Favourites"})
+    cid = cat.collection_by_name("Ben's Top Tens")["id"]
+    assert resp.headers["Location"] == f"/collections/{cid}"
+    page = client.get(f"/collections/{cid}").get_data(as_text=True)
+    assert "This collection is empty." in page and "Add to this collection" in page
+
+    # Search to add.
+    found = client.get(f"/collections/{cid}?q=dune").get_data(as_text=True)
+    assert "<b>Dune</b>" in found and f'name="item_id" value="{ids["Dune"]}"' in found
+    nxt = f"/collections/{cid}?q=dune"
+    assert client.post(f"/collections/{cid}/add", data={"item_id": ids["Dune"], "next": nxt}).headers["Location"] == nxt
+    assert "✓ In it" in client.get(f"/collections/{cid}?q=dune").get_data(as_text=True)
+    assert client.post(f"/collections/{cid}/add", data={"item_id": ids["Mythos"], "next": "//evil.example"}
+                       ).headers["Location"] == f"/collections/{cid}"            # never redirects off-site
+    client.post(f"/collections/{cid}/add", data={"item_id": ids["Swimming"]})
+    browse = client.get(f"/collections/{cid}?type=game").get_data(as_text=True)  # browse a type to add
+    assert "<b>Hades</b>" in browse and "<b>Dune</b>" not in browse
+
+    page = client.get(f"/collections/{cid}").get_data(as_text=True)
+    assert re.findall(r'<span class="rank">(\d+)</span>', page) == ["1", "2", "1"]  # Dune, Mythos; Swimming
+    assert ">Books <span" in page and ">Music <span" in page
+    client.post(f"/collections/{cid}/move", data={"item_id": ids["Mythos"], "dir": "up"})
+    page = client.get(f"/collections/{cid}").get_data(as_text=True)
+    assert page.index(">Mythos</a>") < page.index(">Dune</a>")
+    client.post(f"/collections/{cid}/remove", data={"item_id": ids["Swimming"]})
+    assert ">Swimming</a>" not in client.get(f"/collections/{cid}").get_data(as_text=True)
+
+    listing = client.get("/collections").get_data(as_text=True)
+    assert "Ben&#39;s Top Tens" in listing and "Favourites" in listing and "2</b> books" in listing
+
+    client.post(f"/collections/{cid}/edit", data={"name": "Ben's Top Tens 2026", "description": ""})
+    assert cat.get_collection(cid)["name"] == "Ben's Top Tens 2026"
+    assert client.post(f"/collections/{cid}/delete").headers["Location"] == "/collections"
+    assert cat.get_collection(cid) is None and cat.get(ids["Dune"])
+    assert client.get("/collections/999").status_code == 404
+
+
+def test_add_to_collection_from_item_page(favs):
+    cat, ids = favs
+    app = create_app(cat.db_path)
+    app.testing = True
+    client = app.test_client()
+    page = client.get(f"/item/{ids['Swimming']}").get_data(as_text=True)
+    assert "<h2>Collections</h2>" in page and "Start a collection, e.g. Ben" in page
+    client.post(f"/item/{ids['Swimming']}/collect", data={"new_name": "Ben's Top Tens"})
+    cid = cat.collection_by_name("Ben's Top Tens")["id"]
+    page = client.get(f"/item/{ids['Swimming']}").get_data(as_text=True)
+    assert f'href="/collections/{cid}#item-{ids["Swimming"]}">Ben&#39;s Top Tens</a>' in page
+    # Another item: pick the existing collection from the menu.
+    page = client.get(f"/item/{ids['Dune']}").get_data(as_text=True)
+    assert f'<option value="{cid}">Ben&#39;s Top Tens</option>' in page
+    client.post(f"/item/{ids['Dune']}/collect", data={"collection_id": str(cid), "new_name": ""})
+    assert [i["title"] for i in cat.get_collection(cid)["items"]] == ["Swimming", "Dune"]
+    # "New collection…" with no name gives a message, not an error page.
+    client.post(f"/item/{ids['Dune']}/collect", data={"collection_id": "new", "new_name": ""})
+    assert "Give the collection a name." in client.get(f"/item/{ids['Dune']}").get_data(as_text=True)
+
+
+def test_cli_collections(favs, capsys):
+    from encyclomedia.__main__ import main
+    cat, ids = favs
+    main(["--db", cat.db_path, "--no-semantic", "collect", "Ben's Top Tens",
+          str(ids["The Hobbit"]), str(ids["Dune"]), str(ids["Kind of Blue"])])
+    main(["--db", cat.db_path, "--no-semantic", "collections", "--name", "ben's top tens"])
+    out = capsys.readouterr().out
+    assert "Added 3 items to Ben's Top Tens." in out
+    assert "1. The Hobbit - J.R.R. Tolkien" in out and "2. Dune" in out and "1. Kind of Blue" in out

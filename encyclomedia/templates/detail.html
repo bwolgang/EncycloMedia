@@ -62,6 +62,8 @@
   .history form { margin: 0; }
   .history .linkish { text-decoration: none; color: var(--muted); }
   .small { font-size: 12px; margin: 6px 0 0; }
+  form.collect { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  form.collect select, form.collect input { flex: 1 1 200px; width: auto; }
   section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
   section { margin-bottom: 24px; }
   .people { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -254,6 +256,30 @@
           <p class="muted small">Lent {{ loan_history|length }} time{{ '' if loan_history|length == 1 else 's' }}.</p>
         {% endif %}
       </div>
+    </section>
+
+    <section id="collections">
+      <h2>Collections</h2>
+      {% if in_collections %}
+        <div class="people">
+          {% for c in in_collections %}<a class="chip" href="{{ url_for('collection_page', collection_id=c.id) }}#item-{{ item.id }}">{{ c.name }}</a>{% endfor %}
+        </div>
+      {% endif %}
+      {% set others = all_collections|rejectattr('id', 'in', in_collections|map(attribute='id')|list)|list %}
+      <form class="collect" method="post" action="{{ url_for('collect_item', item_id=item.id) }}">
+        {% if others %}
+          <select name="collection_id" aria-label="Collection"
+                  onchange="this.form.new_name.hidden = this.value !== 'new'; if (this.value === 'new') this.form.new_name.focus()">
+            {% for c in others %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+            <option value="new">New collection…</option>
+          </select>
+          <input name="new_name" placeholder="New collection's name" aria-label="New collection's name" hidden>
+        {% else %}
+          <input name="new_name" placeholder="{{ 'Add to a new collection…' if in_collections else 'Start a collection, e.g. Ben\'s Top Tens' }}"
+                 aria-label="New collection's name" required>
+        {% endif %}
+        <button type="submit">Add to collection</button>
+      </form>
     </section>
 
     {% if item.extra.cast %}

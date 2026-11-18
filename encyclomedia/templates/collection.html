@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}{{ col.name }} · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  .crumbs { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+  .crumbs a { color: var(--muted); }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 32px; margin: 0 0 4px; }
+  .desc { margin: 0 0 6px; color: var(--muted); }
+  .counts { font-size: 14px; color: var(--muted); }
+  details.manage { font-size: 14px; }
+  details.manage summary { cursor: pointer; color: var(--accent); }
+  details.manage form { display: grid; gap: 8px; margin-top: 10px; min-width: 280px; }
+  details.manage .danger-zone { margin-top: 10px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 26px; align-items: start; margin-top: 18px; }
+  .group h2 { display: flex; align-items: baseline; gap: 8px; font-family: Georgia, serif; font-size: 20px; margin: 18px 0 8px; }
+  .group h2 .n { font-family: system-ui, sans-serif; font-size: 13px; color: var(--muted); font-weight: 400; }
+  .group:first-child h2 { margin-top: 0; }
+  ol.ranked { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line);
+              border-radius: 10px; overflow: hidden; }
+  .ranked li { display: grid; grid-template-columns: 34px 40px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+               padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .ranked li:last-child { border-bottom: 0; }
+  .ranked li:target { background: var(--chip); }
+  .rank { font-family: Georgia, serif; font-size: 22px; text-align: center; color: var(--muted); }
+  .ranked li:nth-child(-n+3) .rank { color: var(--accent); }
+  .cover { width: 40px; height: 54px; border-radius: 3px; background: var(--line); object-fit: cover; }
+  .ranked b a { color: inherit; text-decoration: none; }
+  .ranked b a:hover { color: var(--accent); }
+  .ranked .sub { font-size: 12px; color: var(--muted); }
+  .tools { display: flex; gap: 2px; }
+  .tools form { margin: 0; }
+  .tools button { padding: 3px 8px; font-size: 13px; line-height: 1.2; color: var(--muted); }
+  .tools button:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+  .tools button:disabled { opacity: .35; cursor: default; }
+  .empty { padding: 28px 16px; text-align: center; background: var(--panel); border: 1px dashed var(--line);
+           border-radius: 10px; color: var(--muted); font-size: 14px; }
+  aside.add { position: sticky; top: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  aside.add h2 { font-size: 15px; margin: 0 0 10px; }
+  aside.add form.search { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+  aside.add select { grid-column: 1 / -1; }
+  .found { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
+  .found li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px;
+              padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .found li:last-child { border-bottom: 0; }
+  .found .sub { color: var(--muted); font-size: 12px; }
+  .found form { margin: 0; }
+  .found button { padding: 3px 10px; font-size: 13px; }
+  .found .have { font-size: 12px; color: var(--ok); }
+  .hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } aside.add { position: static; } }
+  @media (max-width: 520px) { .ranked li { grid-template-columns: 26px 34px minmax(0, 1fr); }
+    .tools { grid-column: 2 / -1; } .cover { width: 34px; height: 46px; } }
+</style>
+{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="{{ url_for('collections_page') }}">Collections</a> › {{ col.name }}</nav>
+<div class="head">
+  <div>
+    <h1>{{ col.name }}</h1>
+    {% if col.description %}<p class="desc">{{ col.description }}</p>{% endif %}
+    <div class="counts">
+      {{ col['items']|length }} item{{ '' if col['items']|length == 1 else 's' }}
+      {% for t in MEDIA_TYPES if col.counts.get(t) %} · {{ col.counts[t] }} {{ 'albums' if t == 'music' and col.counts[t] != 1 else ('album' if t == 'music' else ITEM_NOUN[t] ~ ('' if col.counts[t] == 1 else 's')) }}{% endfor %}
+    </div>
+  </div>
+  <details class="manage">
+    <summary>Rename or delete</summary>
+    <form method="post" action="{{ url_for('collection_edit', collection_id=col.id) }}">
+      <input name="name" value="{{ col.name }}" required aria-label="Name">
+      <input name="description" value="{{ col.description or '' }}" placeholder="Description (optional)" aria-label="Description">
+      <button type="submit">Save</button>
+    </form>
+    <form class="danger-zone" method="post" action="{{ url_for('collection_delete', collection_id=col.id) }}"
+          data-msg="Delete the collection “{{ col.name }}”? The items stay in your catalog."
+          onsubmit="return confirm(this.dataset.msg)">
+      <button class="danger" type="submit">Delete collection</button>
+    </form>
+  </details>
+</div>
+
+<div class="layout">
+  <div>
+    {% if not col['items'] %}
+      <p class="empty">This collection is empty. Use “Add to this collection” to find items, or add one from any
+        item's page.</p>
+    {% endif %}
+    {% for t in MEDIA_TYPES %}
+      {% set group = col['items']|selectattr('media_type', 'equalto', t)|list %}
+      {% if group %}
+      <section class="group">
+        <h2 class="t-{{ t }}">{{ TYPE_TITLE[t] }} <span class="n">{{ group|length }}</span></h2>
+        <ol class="ranked">
+          {% for it in group %}
+          <li id="item-{{ it.id }}">
+            <span class="rank">{{ it.rank }}</span>
+            {% if it.extra.cover_url %}<img class="cover" src="{{ it.extra.cover_url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">
+            {% else %}<span class="cover"></span>{% endif %}
+            <div>
+              <b><a href="{{ url_for('item', item_id=it.id) }}">{{ it.title }}</a></b>
+              <div class="sub">{{ item_summary(it) }}</div>
+            </div>
+            <div class="tools">
+              <form method="post" action="{{ url_for('collection_move', collection_id=col.id) }}">
+                <input type="hidden" name="item_id" value="{{ it.id }}"><input type="hidden" name="dir" value="up">
+                <button type="submit" title="Move up" aria-label="Move {{ it.title }} up" {{ 'disabled' if loop.first }}>↑</button>
+              </form>
+              <form method="post" action="{{ url_for('collection_move', collection_id=col.id) }}">
+                <input type="hidden" name="item_id" value="{{ it.id }}"><input type="hidden" name="dir" value="down">
+                <button type="submit" title="Move down" aria-label="Move {{ it.title }} down" {{ 'disabled' if loop.last }}>↓</button>
+              </form>
+              <form method="post" action="{{ url_for('collection_remove', collection_id=col.id) }}">
+                <input type="hidden" name="item_id" value="{{ it.id }}">
+                <button type="submit" title="Remove from this collection" aria-label="Remove {{ it.title }}">✕</button>
+              </form>
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+      </section>
+      {% endif %}
+    {% endfor %}
+  </div>
+
+  <aside class="add" id="add">
+    <h2>Add to this collection</h2>
+    <form class="search" method="get" action="{{ url_for('collection_page', collection_id=col.id) }}#add">
+      <input type="search" name="q" value="{{ q }}" placeholder="Search your catalog…" aria-label="Search your catalog">
+      <button type="submit">Search</button>
+      <select name="type" aria-label="Media type" onchange="this.form.submit()">
+        <option value="">All media</option>
+        {% for t in MEDIA_TYPES %}<option value="{{ t }}" {{ 'selected' if add_type == t }}>{{ TYPE_TITLE[t] }}</option>{% endfor %}
+      </select>
+    </form>
+    {% if results %}
+      <ul class="found">
+        {% for r in results %}
+        <li>
+          <div><b>{{ r.title }}</b>
+            <div class="sub"><span class="t-{{ r.media_type }}">{{ r.media_type }}</span>{% if item_summary(r) %} · {{ item_summary(r) }}{% endif %}</div></div>
+          {% if r.id in in_it %}<span class="have">✓ In it</span>
+          {% else %}
+          <form method="post" action="{{ url_for('collection_add', collection_id=col.id) }}">
+            <input type="hidden" name="item_id" value="{{ r.id }}">
+            <input type="hidden" name="next" value="{{ request.full_path }}#add">
+            <button type="submit">Add</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    {% elif q %}
+      <p class="hint">Nothing in your catalog matches “{{ q }}”.</p>
+    {% else %}
+      <p class="hint">Search by title, artist, author, genre… or pick a media type to browse it.
+        New items join the end of their type's list; use ↑ ↓ to rank them.</p>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

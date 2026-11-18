@@ -16,6 +16,7 @@ Command line interface.   python -m encyclomedia <command> ...
   genre-rename   rename a genre everywhere (or merge it into another)
   genre-remove   take a genre off every item
   lend     record lending an item; return records it coming back; loans lists what's out
+  collections / collect   list collections; add items to one
   reindex  build embeddings for semantic search
   serve    start the web interface
 """
@@ -177,6 +178,13 @@ def main(argv=None):
     rt.add_argument("--date", help="day it came back, YYYY-MM-DD (default today)")
 
     sub.add_parser("loans", help="list everything currently on loan")
+
+    cl = sub.add_parser("collections", help="list collections, or show one with --name")
+    cl.add_argument("--name", help="show this collection's items, ranked")
+
+    co = sub.add_parser("collect", help="add items to a collection (created if it doesn't exist)")
+    co.add_argument("name", help='collection name, e.g. "Ben\'s Top Tens"')
+    co.add_argument("ids", type=int, nargs="+", help="item ids, in ranking order")
 
     sv = sub.add_parser("serve", help="start the web interface")
     sv.add_argument("--host", default="127.0.0.1")
@@ -357,6 +365,31 @@ def main(argv=None):
                 print(f"[{l['item']['id']:>4}] {l['item']['title']} - {l['borrower']} since {l['loaned_on']}{due}")
             if not out:
                 print("Nothing is on loan.")
+
+        elif args.cmd == "collections":
+            if args.name:
+                found = cat.collection_by_name(args.name) or sys.exit(f"No collection called {args.name!r}.")
+                col = cat.get_collection(found["id"])
+                print(col["name"] + (f" - {col['description']}" if col["description"] else ""))
+                for t in MEDIA_TYPES:
+                    group = [i for i in col["items"] if i["media_type"] == t]
+                    if group:
+                        print(f"  {t.capitalize()}:")
+                        for it in group:
+                            print(f"   {it['rank']:>3}. {it['title']}" + (f" - {it['creator']}" if it.get("creator") else ""))
+                if not col["items"]:
+                    print("  (empty)")
+            else:
+                for c in cat.collections():
+                    print(f"  {c['name']}  ({c['total']} item{'s' if c['total'] != 1 else ''})")
+                if not cat.collections():
+                    print("No collections yet.")
+
+        elif args.cmd == "collect":
+            found = cat.collection_by_name(args.name)
+            cid = found["id"] if found else cat.create_collection(args.name)
+            added = sum(cat.add_to_collection(cid, i) for i in args.ids)
+            print(f"Added {added} item{'s' if added != 1 else ''} to {cat.get_collection(cid)['name']}.")
 
         elif args.cmd == "reindex":
             print(f"Embedded {cat.reindex(force=args.force)} items with {embedder.model_name}.")

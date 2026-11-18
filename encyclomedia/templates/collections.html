@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Collections · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0 0 4px; }
+  .stats { font-size: 14px; margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  .col { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px;
+         color: inherit; text-decoration: none; }
+  .col:hover { border-color: var(--accent); }
+  .covers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+  .covers span, .covers img { aspect-ratio: 2 / 3; width: 100%; border-radius: 4px; background: var(--line); object-fit: cover; }
+  .col h2 { font-family: Georgia, serif; font-size: 20px; margin: 0 0 4px; }
+  .col p { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+  .counts { display: flex; flex-wrap: wrap; gap: 10px; font-size: 13px; color: var(--muted); }
+  .counts b { font-weight: 600; }
+  .new { background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; padding: 16px; margin-bottom: 22px; }
+  .new h2 { font-size: 15px; margin: 0 0 10px; }
+  .new form { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; }
+  .empty { color: var(--muted); font-size: 14px; }
+  @media (max-width: 640px) { .new form { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block content %}
+<h1>Collections</h1>
+<p class="stats muted">Your own lists: favourites, top tens, a shelf, a theme. An item can be in any number of collections.</p>
+
+<section class="new">
+  <h2>New collection</h2>
+  <form method="post" action="{{ url_for('collections_page') }}">
+    <input name="name" required placeholder="Name, e.g. Ben's Top Tens" aria-label="Collection name">
+    <input name="description" placeholder="Description (optional)" aria-label="Description">
+    <button class="primary" type="submit">Create</button>
+  </form>
+</section>
+
+{% if collections %}
+<div class="grid">
+  {% for c in collections %}
+  <a class="col" href="{{ url_for('collection_page', collection_id=c.id) }}">
+    <div class="covers">
+      {% for url in c.covers %}<img src="{{ url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">{% endfor %}
+      {% for _ in range(4 - c.covers|length) %}<span></span>{% endfor %}
+    </div>
+    <h2>{{ c.name }}</h2>
+    {% if c.description %}<p>{{ c.description }}</p>{% endif %}
+    <div class="counts">
+      {% if not c.total %}Empty{% endif %}
+      {% for t in MEDIA_TYPES if c.counts.get(t) %}
+        <span><b class="t-{{ t }}">{{ c.counts[t] }}</b> {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] ~ ('' if c.counts[t] == 1 else 's') }}</span>
+      {% endfor %}
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+  <p class="empty">No collections yet. Create one above.</p>
+{% endif %}
+{% endblock %}
