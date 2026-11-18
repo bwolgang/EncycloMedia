@@ -1,62 +1,319 @@
 {% extends "base.html" %}
-{% block title %}Genres · EncycloMedia{% endblock %}
+{% block title %}{{ TYPE_TITLE[media_type] }} genres · EncycloMedia{% endblock %}
+{% macro noun(n) -%}
+  {{ n }} {{ ITEM_NOUN[t] }}{{ '' if n == 1 else 's' }}
+{%- endmacro %}
+
+{# The edit form for one genre: name (renames it on this type's items), description,
+   parents and the overarching switch, plus Remove. Hidden until "Edit" is pressed. #}
+{% macro edit_form(g) %}
+<div class="editform" hidden>
+  <form method="post" action="{{ url_for('genres_define') }}">
+    <input type="hidden" name="type" value="{{ t }}">
+    <input type="hidden" name="old" value="{{ g.name }}">
+    <label>Name <span class="hint">renaming changes it on your {{ TYPE_TITLE[t]|lower }}; an existing name merges the two</span>
+      <input name="name" value="{{ g.name }}" required></label>
+    <label>Description
+      <textarea name="description" rows="3" placeholder="What defines {{ g.name }}?">{{ g.description or '' }}</textarea></label>
+    <label>Parent genres <span class="hint">separate with commas; leave empty for none</span>
+      <input name="parents" value="{{ g.parents|join(', ') }}" list="treeGenres" autocomplete="off"
+             placeholder="e.g. Rock, Psychedelia"></label>
+    <label class="check"><input type="checkbox" name="top_level" value="1" {{ 'checked' if g.top_level }}>
+      Overarching genre (gets its own card)</label>
+    <div class="actions"><button class="primary" type="submit">Save</button>
+      <button type="button" data-cancel>Cancel</button></div>
+  </form>
+  <form method="post" action="{{ url_for('genres_remove') }}"
+        data-msg="Remove “{{ g.name }}” from your {{ TYPE_TITLE[t] }} genres?{% if g.count %} It comes off {{ noun(g.count) }} (they stay in your catalog).{% endif %}{% if g.children %} Its subgenres stay.{% endif %}"
+        onsubmit="return confirm(this.dataset.msg)">
+    <input type="hidden" name="type" value="{{ t }}">
+    <input type="hidden" name="name" value="{{ g.name }}">
+    <button class="danger" type="submit">Remove genre</button>
+  </form>
+</div>
+{% endmacro %}
+
+{# "3 albums", or "1 album · 7 with subgenres", linking to the browse page. #}
+{% macro counts(g) %}
+<span class="counts">
+  {%- if not g.total %}No {{ ITEM_NOUN[t] }}s yet
+  {%- elif g.count == g.total %}<a href="{{ browse_url({'type': t, 'genre': g.name}) }}">{{ noun(g.count) }}</a>
+  {%- else %}{% if g.count %}<a href="{{ browse_url({'type': t, 'genre': g.name}) }}">{{ noun(g.count) }}</a> · {% endif -%}
+    <a href="{{ browse_url({'type': t, 'genre': g.names}) }}" title="Everything in {{ g.name }} and its subgenres">{{ g.total ~ ' with subgenres' if g.count else noun(g.total) ~ ' in subgenres' }}</a>
+  {%- endif %}
+</span>
+{% endmacro %}
+
+{% macro collage(g, size='') %}
+<a class="collage {{ size }}" {% if g.total %}href="{{ browse_url({'type': t, 'genre': g.names}) }}"{% endif %} aria-hidden="true" tabindex="-1">
+  {% for url in g.covers|reverse %}<img src="{{ url }}" alt="" loading="lazy" style="--i: {{ g.covers|length - loop.index }}; --n: {{ g.covers|length }}"
+     onerror="this.remove()">{% endfor %}
+  {% if not g.covers %}<span class="letter">{{ g.name[:1] }}</span>{% endif %}
+</a>
+{% endmacro %}
+
+{% macro subgenres(g) %}
+{% if g.children %}
+<details class="subs">
+  <summary><span class="show">Show {{ g.children|length }} subgenre{{ '' if g.children|length == 1 else 's' }}</span>
+    <span class="hide">Hide subgenres</span></summary>
+  {{ subtree(g.children, g.name) }}
+</details>
+{% endif %}
+{% endmacro %}
+
+{# Subgenres, nested to any depth. A genre with several parents is listed under each. #}
+{% macro subtree(nodes, parent) %}
+<ul class="tree">
+  {% for g in nodes %}
+  <li class="node {{ 'empty' if not g.total }}" data-key="{{ g.key }}" data-name="{{ g.name|lower }}">
+    <div class="node-body">
+      <div class="line">
+        {% if g.total %}<a class="gname" href="{{ browse_url({'type': t, 'genre': g.names if not g.count else g.name}) }}">{{ g.name }}</a>
+        {% else %}<span class="gname">{{ g.name }}</span>{% endif %}
+        {{ counts(g) }}
+        {% set others = g.parents|reject('equalto', parent)|list %}
+        {% if others %}<span class="also">also in {{ others|join(', ') }}</span>{% endif %}
+        <button type="button" class="link" data-edit>Edit</button>
+      </div>
+      {% if g.description %}<p class="desc">{{ g.description }}</p>{% endif %}
+      {{ edit_form(g) }}
+    </div>
+    {{ subgenres(g) }}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro card(g, size='') %}
+<article class="card node {{ size }} {{ 'empty' if not g.total }}" data-key="{{ g.key }}" data-name="{{ g.name|lower }}">
+  {{ collage(g, size) }}
+  <div class="card-main">
+    <div class="node-body">
+      <div class="line">
+        <h2>{% if g.total %}<a href="{{ browse_url({'type': t, 'genre': g.names}) }}">{{ g.name }}</a>{% else %}{{ g.name }}{% endif %}</h2>
+        <button type="button" class="link" data-edit>Edit</button>
+      </div>
+      {{ counts(g) }}
+      {% if g.description %}<p class="desc">{{ g.description }}</p>
+      {% else %}<p class="desc none"><button type="button" class="link" data-edit>+ Add a description</button></p>{% endif %}
+      {{ edit_form(g) }}
+    </div>
+    {{ subgenres(g) }}
+  </div>
+</article>
+{% endmacro %}
+
 {% block head %}
 <style>
-  h1 { font-family: Georgia, serif; margin: 0 0 4px; font-size: 26px; }
-  .intro { margin: 0 0 18px; }
-  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-  th { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 600; }
-  tr:last-child td { border-bottom: 0; }
-  td.num { text-align: right; font-variant-numeric: tabular-nums; width: 64px; }
-  td.num.zero { color: var(--line); }
-  .edit { display: flex; gap: 6px; justify-content: flex-end; }
-  .edit input { width: 170px; padding: 5px 8px; }
-  .edit button { padding: 5px 10px; font-size: 13px; white-space: nowrap; }
-  @media (max-width: 760px) { .types { display: none; } .edit input { width: 120px; } }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0 0 4px; }
+  .intro { margin: 0 0 16px; font-size: 14px; max-width: 680px; }
+  .types { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px; }
+  .types a { display: inline-flex; align-items: center; gap: 7px; padding: 6px 14px; border-radius: 999px;
+             border: 1px solid var(--line); background: var(--panel); color: var(--ink); text-decoration: none; font-size: 14px; }
+  .types a .n { font-size: 12px; color: var(--muted); }
+  .types a.active { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  .types a.active .n { color: inherit; opacity: .7; }
+  .types .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 18px; }
+  .toolbar input[type=search] { max-width: 280px; }
+  .toolbar label.check { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .toolbar label.check input { width: auto; }
+  details.add { flex-basis: 100%; }
+  details.add > summary { display: inline-block; cursor: pointer; color: var(--accent); font-size: 14px; }
+  details.add[open] { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  details.add form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  details.add .wide { grid-column: 1 / -1; }
+
+  .cards { display: grid; gap: 12px; }
+  .card { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 18px; padding: 16px;
+          background: var(--panel); border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 12px; }
+  li.node.landed > .node-body { background: var(--chip); border-radius: 8px; padding: 4px 8px; margin: -4px -8px; }
+  .card.landed { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .card h2 { font-family: Georgia, serif; font-size: 22px; margin: 0; line-height: 1.2; }
+  .card h2 a { color: inherit; text-decoration: none; }
+  .card h2 a:hover { color: var(--accent); }
+  .card.empty h2 { color: var(--muted); }
+  .line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .line .link { margin-left: auto; }
+  .counts { font-size: 13px; color: var(--muted); }
+  .counts a { color: var(--muted); }
+  .counts a:hover { color: var(--accent); }
+  .desc { margin: 6px 0 0; font-size: 14px; line-height: 1.55; max-width: 72ch; }
+  .desc.none { color: var(--muted); }
+  button.link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 13px; cursor: pointer; }
+  button.link:hover { text-decoration: underline; }
+
+  /* A small stack of covers from the genre, like a pile of records. */
+  .collage { position: relative; display: block; width: 132px; height: 132px; }
+  .collage img { position: absolute; width: 104px; height: 104px; object-fit: cover; border-radius: 4px;
+                 top: calc((3 - var(--n)) * 6px + var(--i) * 12px); left: calc((3 - var(--n)) * 7px + var(--i) * 14px); background: var(--line);
+                 box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+  .collage .letter { position: absolute; inset: 8px; display: grid; place-items: center; border-radius: 6px;
+                     background: var(--chip); border: 1px solid var(--line); color: var(--muted);
+                     font: 44px Georgia, serif; }
+  .collage.small { width: 76px; height: 76px; }
+  .collage.small img { width: 60px; height: 60px; top: calc((3 - var(--n)) * 4px + var(--i) * 7px);
+                       left: calc((3 - var(--n)) * 4px + var(--i) * 8px); }
+  .collage.small .letter { inset: 4px; font-size: 28px; }
+
+  details.subs { margin-top: 10px; }
+  details.subs > summary { display: inline-block; cursor: pointer; font-size: 13px; padding: 3px 12px;
+                           border: 1px solid var(--line); border-radius: 999px; background: var(--chip); list-style: none; }
+  details.subs > summary::-webkit-details-marker { display: none; }
+  details.subs > summary:hover { border-color: var(--accent); color: var(--accent); }
+  details.subs[open] > summary .show, details.subs:not([open]) > summary .hide { display: none; }
+  ul.tree { list-style: none; margin: 10px 0 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
+  ul.tree li { padding: 6px 0 6px 6px; }
+  ul.tree .gname { font-weight: 600; color: var(--ink); text-decoration: none; }
+  ul.tree a.gname:hover { color: var(--accent); }
+  ul.tree li.empty > .node-body .gname { color: var(--muted); font-weight: 500; }
+  ul.tree .desc { margin-top: 2px; font-size: 13px; color: var(--muted); }
+  ul.tree details.subs { margin-top: 4px; }
+  .also { font-size: 12px; color: var(--muted); font-style: italic; }
+
+  .editform { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg);
+              display: grid; gap: 10px; max-width: 560px; }
+  .editform form { display: grid; gap: 10px; margin: 0; }
+  .editform label, details.add label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
+  .hint { font-size: 11px; opacity: .85; }
+  label.check { display: flex !important; align-items: center; gap: 8px; color: var(--ink) !important; }
+  label.check input { width: auto; }
+  .actions { display: flex; gap: 8px; }
+  .editform button.danger { justify-self: start; }
+
+  h2.section { font-family: Georgia, serif; font-size: 24px; margin: 34px 0 4px; }
+  .section-note { font-size: 14px; color: var(--muted); margin: 0 0 12px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .card.small { grid-template-columns: 76px minmax(0, 1fr); gap: 14px; padding: 12px; }
+  .card.small h2 { font-size: 18px; }
+
+  .only-owned .node.empty { display: none; }
+  .searching .node.nomatch { display: none; }
+  .nothing { color: var(--muted); font-size: 14px; }
+  @media (max-width: 760px) {
+    .grid2 { grid-template-columns: 1fr; }
+    details.add form { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .card, .card.small { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 12px; }
+    .collage, .collage.small { width: 64px; height: 64px; }
+    .collage img, .collage.small img { width: 52px; height: 52px; top: calc((3 - var(--n)) * 3px + var(--i) * 6px);
+                                       left: calc((3 - var(--n)) * 3px + var(--i) * 6px); }
+    .collage .letter, .collage.small .letter { inset: 0; font-size: 28px; }
+    .card h2 { font-size: 19px; }
+    ul.tree { padding-left: 10px; margin-left: -76px; }
+  }
 </style>
 {% endblock %}
+
 {% block content %}
 <h1>Genres</h1>
-<p class="intro muted">Rename a genre to fix it everywhere. Renaming to a genre that already exists merges the two,
-which is how to fold spelling variants together.</p>
+<p class="intro muted">Each overarching genre holds the subgenres that belong to it, and subgenres can hold their own.
+A genre can sit under more than one parent. Genres that don't fit anywhere are under Uncategorized at the bottom.
+New genres from your items are filed automatically; use Edit to move, describe or rename any of them.</p>
 
-{% if not genres %}
-  <p class="muted">No genres yet. Add them to items and they'll show up here.</p>
-{% else %}
-<table>
-  <thead><tr>
-    <th>Genre</th><th class="num">Items</th>
-    {% for t in MEDIA_TYPES %}<th class="num types">{{ t|capitalize }}</th>{% endfor %}
-    <th></th>
-  </tr></thead>
-  <tbody>
-  {% for g in genres %}
-    <tr>
-      <td><a class="chip" href="{{ url_for('index', genre=g.name) }}">{{ g.name }}</a></td>
-      <td class="num"><b>{{ g.count }}</b></td>
-      {% for t in MEDIA_TYPES %}{% set n = per_type[t].get(g.name, 0) %}
-        <td class="num types {{ 'zero' if not n }}">{% if n %}<a href="{{ browse_url({'type': t, 'genre': g.name}) }}"
-            title="{{ TYPE_TITLE[t] }} in {{ g.name }}">{{ n }}</a>{% else %}{{ n }}{% endif %}</td>{% endfor %}
-      <td>
-        <div class="edit">
-          <form method="post" action="{{ url_for('genres_rename') }}" style="display:flex;gap:6px">
-            <input type="hidden" name="old" value="{{ g.name }}">
-            <input name="new" list="allGenres" placeholder="New name…" required>
-            <button type="submit">Rename</button>
-          </form>
-          <form method="post" action="{{ url_for('genres_remove') }}"
-                data-msg="Remove “{{ g.name }}” from {{ g.count }} item(s)? The items themselves stay."
-                onsubmit="return confirm(this.dataset.msg)">
-            <input type="hidden" name="name" value="{{ g.name }}">
-            <button class="danger" type="submit">Remove</button>
-          </form>
-        </div>
-      </td>
-    </tr>
+<nav class="types" aria-label="Genre trees">
+  {% for mt in MEDIA_TYPES %}
+  <a class="{{ 'active' if mt == t }}" href="{{ url_for('genres_page', type=mt) }}">
+    <span class="dot t-{{ mt }}"></span>{{ TYPE_TITLE[mt] }}
+    {% if in_use[mt] %}<span class="n">{{ in_use[mt] }} in use</span>{% endif %}</a>
   {% endfor %}
-  </tbody>
-</table>
-<datalist id="allGenres">{% for g in genres %}<option value="{{ g.name }}">{% endfor %}</datalist>
-{% endif %}
+</nav>
+
+<div class="toolbar">
+  <input type="search" id="find" placeholder="Find a {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] }} genre…" aria-label="Find a genre">
+  <label class="check"><input type="checkbox" id="onlyOwned"> Only genres in my collection</label>
+  <details class="add" {{ 'open' if not (tree.top or tree.uncategorized) }}>
+    <summary>+ Add a {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] }} genre</summary>
+    <form method="post" action="{{ url_for('genres_define') }}">
+      <input type="hidden" name="type" value="{{ t }}">
+      <label>Name <input name="name" required placeholder="e.g. Shoegaze" list="treeGenres"></label>
+      <label>Parent genres <span class="hint">commas between several; empty for none</span>
+        <input name="parents" list="treeGenres" autocomplete="off" placeholder="e.g. Rock, Psychedelia"></label>
+      <label class="wide">Description
+        <textarea name="description" rows="2" placeholder="What defines it, and what does it sound, read or play like?"></textarea></label>
+      <label class="check"><input type="checkbox" name="top_level" value="1"> Overarching genre (gets its own card)</label>
+      <div><button class="primary" type="submit">Add genre</button></div>
+    </form>
+  </details>
+</div>
+
+<div id="genreTree">
+  {% if tree.top %}
+  <div class="cards">
+    {% for g in tree.top %}{{ card(g) }}{% endfor %}
+  </div>
+  {% else %}
+  <p class="nothing">No overarching genres for {{ TYPE_TITLE[t]|lower }} yet. Add one above and tick “Overarching genre”.</p>
+  {% endif %}
+
+  {% if tree.uncategorized %}
+  <section id="uncategorized">
+    <h2 class="section">Uncategorized</h2>
+    <p class="section-note">Genres that don't sit under any overarching genre. Give one a parent with Edit to file it.</p>
+    <div class="grid2">
+      {% for g in tree.uncategorized %}{{ card(g, 'small') }}{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  <p class="nothing" id="noMatch" hidden>No genre matches that.</p>
+</div>
+<datalist id="treeGenres">{% for n in tree.names %}<option value="{{ n }}">{% endfor %}</datalist>
+
+<script>
+(() => {
+  const root = document.getElementById('genreTree');
+
+  // Edit / Cancel open and close the form for the genre the button belongs to.
+  root.addEventListener('click', e => {
+    const btn = e.target.closest('[data-edit], [data-cancel]');
+    if (!btn) return;
+    const form = btn.closest('.node-body').querySelector(':scope > .editform');
+    form.hidden = btn.hasAttribute('data-cancel') ? true : !form.hidden;
+    if (!form.hidden) form.querySelector('textarea, input[name=name]').focus();
+  });
+
+  // "Only genres in my collection" hides genres with nothing in them. Remembered per browser.
+  const owned = document.getElementById('onlyOwned');
+  try { owned.checked = localStorage.getItem('genres.onlyOwned') === '1'; } catch (e) {}
+  const applyOwned = () => {
+    root.classList.toggle('only-owned', owned.checked);
+    try { localStorage.setItem('genres.onlyOwned', owned.checked ? '1' : '0'); } catch (e) {}
+  };
+  owned.addEventListener('change', applyOwned);
+  applyOwned();
+
+  // Find: keep genres whose name matches, plus everything above them, and open the way down.
+  const find = document.getElementById('find');
+  const nodes = [...root.querySelectorAll('.node')].reverse();   // children before parents
+  find.addEventListener('input', () => {
+    const q = find.value.trim().toLowerCase();
+    root.classList.toggle('searching', !!q);
+    let any = false;
+    for (const n of nodes) {
+      const hit = q && (n.dataset.name.includes(q) || n.querySelector('.node:not(.nomatch)'));
+      n.classList.toggle('nomatch', !!q && !hit);
+      for (const d of n.querySelectorAll(':scope > details.subs, :scope > .card-main > details.subs')) {
+        if (q) { if (!d.dataset.was) d.dataset.was = d.open ? 'open' : 'shut';
+                 d.open = !!d.querySelector('.node:not(.nomatch)'); }
+        else if (d.dataset.was) { d.open = d.dataset.was === 'open'; delete d.dataset.was; }
+      }
+      any = any || hit;
+    }
+    const uncat = document.getElementById('uncategorized');
+    if (uncat) uncat.hidden = !!q && !uncat.querySelector('.node:not(.nomatch)');
+    document.getElementById('noMatch').hidden = !q || !!any;
+  });
+
+  // Arriving at #g-rock (after saving or adding): open the way to that genre and show it.
+  const key = location.hash.startsWith('#g-') && location.hash.slice(3);
+  const landed = key && [...root.querySelectorAll('.node')].find(n => n.dataset.key === key);
+  if (landed) {
+    for (let d = landed.parentElement.closest('details.subs'); d; d = d.parentElement.closest('details.subs')) d.open = true;
+    landed.classList.add('landed');
+    landed.scrollIntoView({ block: 'center' });
+  }
+})();
+</script>
 {% endblock %}

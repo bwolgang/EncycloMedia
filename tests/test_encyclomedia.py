@@ -385,7 +385,7 @@ def test_web_genre_filter_chips_and_rename(music):
     resp = client.post("/add", data={"media_type": "music", "title": "Faces", "genre": "Hip-Hop, Jazz rap"})
     assert client.get(resp.headers["Location"]).status_code == 200
     assert {g["name"]: g["count"] for g in client.get("/api/genres").get_json()["genres"]}["Jazz rap"] == 3
-    assert "Rename" in client.get("/genres").get_data(as_text=True)
+    assert 'name="old" value="Jazz rap"' in client.get("/genres?type=music").get_data(as_text=True)
     client.post("/genres/rename", data={"old": "Jazz rap", "new": "Jazz-rap"})
     assert "Jazz-rap" in [g["name"] for g in music.genres()]
 
@@ -1803,3 +1803,167 @@ def test_cli_collection_tags(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Ben's Top Tens - Favourites" in out and "Tags: favourites, all-time" in out
     assert "Genres: Hip-Hop (1)" in out and "#favourites #all-time" in out
+
+
+# --------------------------------------------------------------------------- genre tree (Genres page)
+def _find(nodes, name):
+    for n in nodes:
+        if n["name"] == name:
+            return n
+        hit = _find(n["children"], name)
+        if hit:
+            return hit
+    return None
+
+
+def test_genre_tree_starts_with_overarching_genres_per_type(tmp_path):
+    c = Catalog(tmp_path / "g.db")
+    for t, expected in (("music", "Rock"), ("book", "Science Fiction"), ("movie", "Western"), ("game", "Role-Playing")):
+        tree = c.genre_tree(t)
+        names = [g["name"] for g in tree["top"]]
+        assert expected in names and all(g["description"] for g in tree["top"])
+        assert tree["uncategorized"] == []
+    assert "Rock" not in [g["name"] for g in c.genre_tree("book")["top"]]
+
+
+def test_genres_are_filed_under_their_parents(music):
+    music.add("music", "Doggystyle", creator="Snoop Dogg", genre="G-funk")
+    music.add("music", "Revolver", creator="The Beatles", genre="Psychedelic rock")
+    music.add("music", "Odd", creator="Someone", genre="Progressive death metal, Lo-fi")
+    tree = music.genre_tree("music")
+    hip_hop, jazz = _find(tree["top"], "Hip Hop"), _find(tree["top"], "Jazz")
+    # Several parents: Jazz rap sits under both Hip Hop and Jazz.
+    assert _find(hip_hop["children"], "Jazz rap")["parents"] == ["Hip Hop", "Jazz"]
+    assert _find(jazz["children"], "Jazz rap") is not None
+    # "Hip-Hop" and "hip hop" on items are the overarching Hip Hop genre itself.
+    assert hip_hop["count"] == 2 and hip_hop["total"] == 3
+    assert set(hip_hop["names"]) >= {"Hip Hop", "Jazz rap", "G-funk"}
+    # G-funk's usual parent (West Coast hip hop) isn't in the tree, so it goes to that one's parent.
+    assert _find(hip_hop["children"], "G-funk")["description"]
+    # A genre whose name ends in another genre's name goes under it.
+    assert _find(tree["top"], "Metal")["children"][0]["name"] == "Progressive death metal"
+    assert {g["name"] for g in _find(tree["top"], "Rock")["children"]} == {"Psychedelic rock"}
+    assert _find(tree["top"], "Psychedelia")["children"][0]["name"] == "Psychedelic rock"
+    assert [g["name"] for g in tree["uncategorized"]] == ["Lo-fi"]
+    # Funk belongs to R&B & Soul.
+    assert _find(tree["top"], "R&B & Soul")["children"][0]["name"] == "Funk"
+    # Each type has its own tree: the game's "Rhythm" goes under Rhythm & Music there.
+    game_tree = music.genre_tree("game")
+    assert _find(game_tree["top"], "Rhythm & Music")["children"][0]["name"] == "Rhythm"
+
+
+def test_define_genre_nests_to_any_depth_and_blocks_loops(music):
+    music.add("music", "Illmatic", creator="Nas", genre="Boom bap")
+    music.define_genre("music", "East Coast hip hop", parents="Hip Hop", description="New York and around")
+    music.define_genre("music", "Boom bap", parents="East Coast hip hop")
+    tree = music.genre_tree("music")
+    east = _find(_find(tree["top"], "Hip Hop")["children"], "East Coast hip hop")
+    assert east["description"] == "New York and around"
+    assert [g["name"] for g in east["children"]] == ["Boom bap"] and east["total"] == 1
+    with pytest.raises(ValueError):
+        music.define_genre("music", "Hip Hop", parents="Boom bap")  # would loop
+    with pytest.raises(ValueError):
+        music.define_genre("music", "Boom bap", parents="Boom bap")
+    # A brand-new parent is added to the tree; a new overarching genre gets a card.
+    music.define_genre("music", "Lo-fi", parents="Bedroom sounds")
+    music.define_genre("music", "Bedroom sounds", top_level=True, description="Made at home")
+    top = _find(music.genre_tree("music")["top"], "Bedroom sounds")
+    assert top["top_level"] and top["children"][0]["name"] == "Lo-fi"
+    info = music.genre_info("music", "lo fi")
+    assert info["parents"] == ["Bedroom sounds"] and not info["top_level"]
+
+
+def test_your_arrangement_is_kept_and_survives_items_leaving(music):
+    music.define_genre("music", "Jazz rap", parents="", description="Mine")
+    tree = music.genre_tree("music")
+    assert _find(tree["uncategorized"], "Jazz rap")["description"] == "Mine"   # not re-filed
+    for it in music.list("music"):
+        music.remove(it["id"])
+    assert music.genres("music") == []
+    tree = music.genre_tree("music")
+    assert _find(tree["uncategorized"], "Jazz rap")["total"] == 0              # definition outlives items
+    assert _find(tree["top"], "Hip Hop")["description"]
+
+
+def test_rename_and_remove_on_one_tab_leave_other_types_alone(tmp_path):
+    c = Catalog(tmp_path / "g.db")
+    play = c.add("book", "Hamlet", genre="Drama")
+    film = c.add("movie", "Heat", genre="Drama")
+    c.rename_genre("Drama", "Tragedy", media_type="book")
+    assert c.get(play)["genres"] == ["Tragedy"] and c.get(film)["genres"] == ["Drama"]
+    assert _find(c.genre_tree("movie")["top"], "Drama")["count"] == 1
+    assert _find(c.genre_tree("book")["top"], "Plays")["children"][0]["name"] == "Tragedy"
+    # Renaming into an existing genre merges: the description and parents carry over.
+    c.add("book", "Faust", genre="Verse drama")
+    c.define_genre("book", "Verse drama", description="Plays in verse", parents="Plays, Poetry")
+    c.rename_genre("Verse drama", "Tragedy", media_type="book")
+    info = c.genre_info("book", "Tragedy")
+    assert info["description"] == "Plays in verse" and info["parents"] == ["Plays", "Poetry"]
+    assert c.genre_info("book", "Verse drama") is None
+    # Removing on the Movies tab takes it off movies only; an overarching genre's children stay.
+    c.add("movie", "Up", genre="Animation, Computer animation")
+    c.remove_genre("Animation", media_type="movie")
+    assert c.get(film)["genres"] == ["Drama"]
+    tree = c.genre_tree("movie")
+    assert _find(tree["top"], "Animation") is None
+    assert [g["name"] for g in tree["uncategorized"]] == ["Computer animation"]
+    # An unused overarching genre can be renamed and removed too.
+    c.rename_genre("Western", "Westerns", media_type="movie")
+    assert _find(c.genre_tree("movie")["top"], "Westerns")
+    assert c.remove_genre("Westerns", media_type="movie") == 0
+    assert _find(c.genre_tree("movie")["top"], "Westerns") is None
+
+
+def test_older_database_gets_starter_genre_tree(music):
+    music.conn.executescript("DROP TABLE genre_defs; DROP TABLE genre_links; PRAGMA user_version = 3;")
+    music.conn.close()
+    again = Catalog(music.db_path)
+    tree = again.genre_tree("music")
+    assert _find(tree["top"], "Jazz")["children"][0]["name"] == "Jazz rap"
+
+
+def test_web_genres_page_tree_and_editing(music):
+    app = create_app(music.db_path)
+    app.testing = True
+    client = app.test_client()
+    page = client.get("/genres").get_data(as_text=True)          # Music tab by default
+    assert "Hip Hop" in page and "Show 1 subgenre" in page and "also in Jazz" in page
+    assert "Rhymed, rhythmic vocals" in page and "id=\"uncategorized\"" not in page
+    assert "/music?genre=Hip+Hop&amp;genre=Jazz+rap" in page      # browse the whole family
+    books = client.get("/genres?type=book").get_data(as_text=True)
+    assert "Science Fiction" in books and "Hip Hop" not in books
+    # Add an uncategorized genre with a description, then file it under Jazz by editing it.
+    resp = client.post("/genres/define", data={"type": "music", "name": "Nu jazz",
+                                               "description": "Jazz meets electronics"})
+    assert resp.headers["Location"].endswith("/genres?type=music#g-nujazz")
+    page = client.get("/genres?type=music").get_data(as_text=True)
+    assert "id=\"uncategorized\"" in page and "Jazz meets electronics" in page
+    client.post("/genres/define", data={"type": "music", "old": "Nu jazz", "name": "Nu jazz",
+                                        "description": "Jazz meets electronics", "parents": "Jazz, Electronic"})
+    assert music.genre_info("music", "Nu jazz")["parents"] == ["Electronic", "Jazz"]
+    # Renaming through the edit form renames it on that type's items.
+    client.post("/genres/define", data={"type": "music", "old": "Jazz rap", "name": "Jazz hop",
+                                        "parents": "Hip Hop, Jazz"})
+    assert music.search("swimming")[0]["genres"] == ["Hip-Hop", "Jazz hop"]
+    # Errors come back as messages.
+    client.post("/genres/define", data={"type": "music", "old": "Hip Hop", "name": "Hip Hop",
+                                        "parents": "Jazz hop", "top_level": "1"})
+    assert "already under" in client.get("/genres?type=music").get_data(as_text=True)
+    client.post("/genres/define", data={"type": "music", "name": "Jazz"})
+    assert "already in the Music genres" in client.get("/genres?type=music").get_data(as_text=True)
+    # Remove on the Music tab.
+    client.post("/genres/remove", data={"type": "music", "name": "Funk"})
+    assert music.genre_info("music", "Funk") is None
+    assert "Funk" not in music.search("butterfly")[0]["genres"]
+
+
+def test_cli_genre_tree_and_define(music, capsys):
+    from encyclomedia.__main__ import main
+    db = str(music.db_path)
+    music.conn.close()
+    main(["--db", db, "--no-semantic", "genre-define", "music", "Nu jazz", "--parents", "Jazz, Electronic",
+          "--description", "Jazz over electronic beats"])
+    assert "under: Electronic, Jazz" in capsys.readouterr().out
+    main(["--db", db, "--no-semantic", "genre-tree", "music", "--all"])
+    out = capsys.readouterr().out
+    assert "■ Hip Hop  (2)\n" in out and "    Jazz rap  (2)" in out and "    Nu jazz  (0)" in out

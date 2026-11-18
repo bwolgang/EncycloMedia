@@ -27,11 +27,11 @@ import uuid
 from datetime import date
 from pathlib import Path
 
-from . import covers
+from . import covers, genre_tree
 from .duplicates import DuplicateIndex
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 MEDIA_TYPES = ("book", "music", "movie", "game")
 
@@ -117,6 +117,24 @@ CREATE TABLE IF NOT EXISTS item_genres (
     PRIMARY KEY (item_id, genre_id)
 );
 CREATE INDEX IF NOT EXISTS item_genres_by_genre ON item_genres(genre_id);
+-- The Genres page: each media type has its own tree of genre definitions, linked by
+-- genre key, so a definition outlives the items that use it. top_level marks the
+-- overarching genres; genre_links says which genres sit under which (a genre may
+-- have several parents, and subgenres can have subgenres).
+CREATE TABLE IF NOT EXISTS genre_defs (
+    media_type  TEXT NOT NULL,
+    key         TEXT NOT NULL,      -- genre_key(name)
+    name        TEXT NOT NULL,
+    description TEXT,
+    top_level   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (media_type, key)
+);
+CREATE TABLE IF NOT EXISTS genre_links (
+    media_type TEXT NOT NULL,
+    parent_key TEXT NOT NULL,
+    child_key  TEXT NOT NULL,
+    PRIMARY KEY (media_type, parent_key, child_key)
+);
 -- "File under" for a creator, e.g. Kate Bush -> "Bush, Kate". One row per name,
 -- shared by every item with that creator; names without a row are filed automatically.
 CREATE TABLE IF NOT EXISTS sort_names (
@@ -310,6 +328,13 @@ class Catalog:
             # Turn existing free-text genres ("rock, pop") into genre records.
             for row in self.conn.execute("SELECT id, genre FROM items WHERE genre IS NOT NULL").fetchall():
                 self._set_genres(row["id"], row["genre"])
+        if version < 4:
+            # Start every media type's genre tree with the standard overarching genres.
+            for t in MEDIA_TYPES:
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO genre_defs (media_type, key, name, description, top_level) "
+                    "VALUES (?, ?, ?, ?, 1)",
+                    [(t, genre_key(n), n, d) for n, d in genre_tree.top_level(t)])
         if version < SCHEMA_VERSION:
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
@@ -543,44 +568,299 @@ class Catalog:
             f"{where} GROUP BY g.id ORDER BY count DESC, g.name COLLATE NOCASE", args)
         return [dict(r) for r in rows]
 
-    def rename_genre(self, old, new) -> int:
+    def rename_genre(self, old, new, media_type=None) -> int:
         """Rename a genre on every item. If `new` already exists, the two are merged
-        (use this to fold spelling variants together). Returns items affected."""
-        old_row = self.conn.execute("SELECT id FROM genres WHERE key = ?", (genre_key(old),)).fetchone()
-        if old_row is None:
-            raise ValueError(f"No genre called {old!r}")
+        (use this to fold spelling variants together). Returns items affected.
+        With `media_type`, only that type's items and genre tree change, so renaming
+        Drama on the Books tab leaves your movies' Drama alone."""
         names = split_genres(new)
         if len(names) != 1:
             raise ValueError("Give exactly one new genre name")
+        for t in [media_type] if media_type in MEDIA_TYPES else MEDIA_TYPES:
+            self._file_genres(t)  # so the genre keeps its place in the tree under its new name
         new_name = names[0]
-        affected = [r[0] for r in self.conn.execute(
-            "SELECT item_id FROM item_genres WHERE genre_id = ?", (old_row["id"],))]
-        target = self.conn.execute("SELECT id FROM genres WHERE key = ?", (genre_key(new_name),)).fetchone()
-        if target and target["id"] != old_row["id"]:
-            self.conn.execute(
-                "INSERT OR IGNORE INTO item_genres (item_id, genre_id, position) "
-                "SELECT item_id, ?, position FROM item_genres WHERE genre_id = ?", (target["id"], old_row["id"]))
-            self.conn.execute("DELETE FROM genres WHERE id = ?", (old_row["id"],))
-        else:
-            self.conn.execute("UPDATE genres SET name = ?, key = ? WHERE id = ?",
-                              (new_name, genre_key(new_name), old_row["id"]))
-        self._refresh_genre_text(affected)
+        ok, nk = genre_key(old), genre_key(new_name)
+        old_row = self.conn.execute("SELECT id FROM genres WHERE key = ?", (ok,)).fetchone()
+        def_args = (ok,) if media_type is None else (ok, media_type)
+        has_def = self.conn.execute(
+            "SELECT 1 FROM genre_defs WHERE key = ?" + ("" if media_type is None else " AND media_type = ?"),
+            def_args).fetchone()
+        if old_row is None and not has_def:
+            raise ValueError(f"No genre called {old!r}")
+        affected = []
+        if old_row is not None and media_type is None:
+            affected = [r[0] for r in self.conn.execute(
+                "SELECT item_id FROM item_genres WHERE genre_id = ?", (old_row["id"],))]
+            target = self.conn.execute("SELECT id FROM genres WHERE key = ?", (nk,)).fetchone()
+            if target and target["id"] != old_row["id"]:
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO item_genres (item_id, genre_id, position) "
+                    "SELECT item_id, ?, position FROM item_genres WHERE genre_id = ?", (target["id"], old_row["id"]))
+                self.conn.execute("DELETE FROM genres WHERE id = ?", (old_row["id"],))
+            else:
+                self.conn.execute("UPDATE genres SET name = ?, key = ? WHERE id = ?",
+                                  (new_name, nk, old_row["id"]))
+            self._refresh_genre_text(affected)
+        elif old_row is not None:
+            affected = self._items_with_genre(ok, media_type)
+            if nk == ok:  # only the spelling or capitals changed; genres are shared, so change it once
+                self.conn.execute("UPDATE genres SET name = ? WHERE id = ?", (new_name, old_row["id"]))
+                self._refresh_genre_text(affected)
+            else:
+                for item_id in affected:
+                    self._set_genres(item_id, [new_name if genre_key(g) == ok else g
+                                               for g in self._item_genre_names(item_id)])
+        self._rename_genre_defs(ok, new_name, media_type)
         self.conn.commit()
         self._embed_items(affected)
         return len(affected)
 
-    def remove_genre(self, name) -> int:
-        """Take a genre off every item that has it. Returns items affected."""
-        row = self.conn.execute("SELECT id FROM genres WHERE key = ?", (genre_key(name),)).fetchone()
-        if row is None:
-            return 0
-        affected = [r[0] for r in self.conn.execute(
-            "SELECT item_id FROM item_genres WHERE genre_id = ?", (row["id"],))]
-        self.conn.execute("DELETE FROM genres WHERE id = ?", (row["id"],))
-        self._refresh_genre_text(affected)
+    def remove_genre(self, name, media_type=None) -> int:
+        """Take a genre off every item that has it, and out of the genre tree.
+        With `media_type`, only that type's items and tree. Returns items affected.
+        Its subgenres stay; any left without a parent become uncategorized."""
+        k = genre_key(name)
+        row = self.conn.execute("SELECT id FROM genres WHERE key = ?", (k,)).fetchone()
+        affected = []
+        if row is not None and media_type is None:
+            affected = [r[0] for r in self.conn.execute(
+                "SELECT item_id FROM item_genres WHERE genre_id = ?", (row["id"],))]
+            self.conn.execute("DELETE FROM genres WHERE id = ?", (row["id"],))
+            self._refresh_genre_text(affected)
+        elif row is not None:
+            affected = self._items_with_genre(k, media_type)
+            for item_id in affected:
+                self._set_genres(item_id, [g for g in self._item_genre_names(item_id) if genre_key(g) != k])
+        where, args = ("", (k,)) if media_type is None else (" AND media_type = ?", (k, media_type))
+        self.conn.execute("DELETE FROM genre_defs WHERE key = ?" + where, args)
+        self.conn.execute("DELETE FROM genre_links WHERE (parent_key = ? OR child_key = ?)" + where,
+                          (k,) + args)
         self.conn.commit()
         self._embed_items(affected)
         return len(affected)
+
+    def _items_with_genre(self, key, media_type) -> list[int]:
+        return [r[0] for r in self.conn.execute(
+            "SELECT ig.item_id FROM item_genres ig JOIN genres g ON g.id = ig.genre_id "
+            "JOIN items ON items.id = ig.item_id WHERE g.key = ? AND items.media_type = ?", (key, media_type))]
+
+    def _item_genre_names(self, item_id) -> list[str]:
+        return [r[0] for r in self.conn.execute(
+            "SELECT g.name FROM item_genres ig JOIN genres g ON g.id = ig.genre_id "
+            "WHERE ig.item_id = ? ORDER BY ig.position", (item_id,))]
+
+    # ------------------------------------------------------------------ genre tree
+    def _rename_genre_defs(self, old_key, new_name, media_type=None):
+        """Move a genre's definition and links to a new name, merging into an existing one."""
+        nk = genre_key(new_name)
+        types = [media_type] if media_type else MEDIA_TYPES
+        for t in types:
+            old = self.conn.execute("SELECT * FROM genre_defs WHERE media_type = ? AND key = ?",
+                                    (t, old_key)).fetchone()
+            if old is None:
+                continue
+            if nk == old_key:
+                self.conn.execute("UPDATE genre_defs SET name = ? WHERE media_type = ? AND key = ?",
+                                  (new_name, t, old_key))
+                continue
+            target = self.conn.execute("SELECT * FROM genre_defs WHERE media_type = ? AND key = ?",
+                                       (t, nk)).fetchone()
+            if target:
+                self.conn.execute(
+                    "UPDATE genre_defs SET description = ?, top_level = ? WHERE media_type = ? AND key = ?",
+                    (target["description"] or old["description"], max(target["top_level"], old["top_level"]),
+                     t, nk))
+                self.conn.execute("DELETE FROM genre_defs WHERE media_type = ? AND key = ?", (t, old_key))
+            else:
+                self.conn.execute("UPDATE genre_defs SET key = ?, name = ? WHERE media_type = ? AND key = ?",
+                                  (nk, new_name, t, old_key))
+            for col in ("parent_key", "child_key"):
+                self.conn.execute(f"UPDATE OR IGNORE genre_links SET {col} = ? WHERE media_type = ? AND {col} = ?",
+                                  (nk, t, old_key))
+                self.conn.execute(f"DELETE FROM genre_links WHERE media_type = ? AND {col} = ?", (t, old_key))
+            self.conn.execute("DELETE FROM genre_links WHERE media_type = ? AND parent_key = child_key", (t,))
+
+    def _genre_usage(self, media_type) -> dict:
+        """genre key -> display name, for every genre the type's items use."""
+        return {r["key"]: r["name"] for r in self.conn.execute(
+            "SELECT DISTINCT g.key, g.name FROM genres g JOIN item_genres ig ON ig.genre_id = g.id "
+            "JOIN items ON items.id = ig.item_id WHERE items.media_type = ?", (media_type,))}
+
+    def _file_genres(self, media_type) -> int:
+        """Give every genre the type's items use a place in the genre tree. A genre seen for
+        the first time is filed under its known parents (genre_tree.SUB), else under the
+        genre its name ends with ("Psychedelic rock" -> Rock), else left uncategorized.
+        Genres already in the tree are left exactly as you arranged them. Returns how many
+        were filed."""
+        usage = self._genre_usage(media_type)
+        defs = {r["key"] for r in self.conn.execute(
+            "SELECT key FROM genre_defs WHERE media_type = ?", (media_type,))}
+        new = [k for k in usage if k not in defs]
+        if not new:
+            return 0
+        hints, aliases = genre_tree.hints(media_type), genre_tree.aliases(media_type)
+
+        def depth(k, seen=()):
+            if k not in hints or k in seen:
+                return 0
+            return 1 + max((depth(genre_key(p), seen + (k,)) for p in hints[k][0]), default=0)
+
+        def place(parent_key, seen=()):
+            """Where a suggested parent lives in this tree: itself, the overarching genre it's
+            another name for, or (if it isn't in the tree) its own suggested parents."""
+            if parent_key in defs:
+                return [parent_key]
+            if aliases.get(parent_key) in defs:
+                return [aliases[parent_key]]
+            if parent_key in hints and parent_key not in seen:
+                return [p for name in hints[parent_key][0] for p in place(genre_key(name), seen + (parent_key,))]
+            return []
+
+        for k in sorted(new, key=depth):
+            name, description, parents = usage[k], None, []
+            if k in hints:
+                description = hints[k][1]
+                parents = [p for name_ in hints[k][0] for p in place(genre_key(name_))]
+            elif aliases.get(k, k) != k:
+                parents = place(aliases[k])
+            else:
+                words = re.split(r"[\s\-/]+", name)
+                for i in range(1, len(words)):  # longest ending first: "Progressive death metal"
+                    found = place(genre_key(" ".join(words[i:])))
+                    if found:
+                        parents = found
+                        break
+            self.conn.execute("INSERT INTO genre_defs (media_type, key, name, description) VALUES (?, ?, ?, ?)",
+                              (media_type, k, name, description))
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO genre_links (media_type, parent_key, child_key) VALUES (?, ?, ?)",
+                [(media_type, p, k) for p in dict.fromkeys(parents) if p != k])
+            defs.add(k)
+        self.conn.commit()
+        return len(new)
+
+    def _genre_descendants(self, media_type, key) -> set:
+        children = {}
+        for r in self.conn.execute("SELECT parent_key, child_key FROM genre_links WHERE media_type = ?",
+                                   (media_type,)):
+            children.setdefault(r[0], []).append(r[1])
+        found, todo = set(), [key]
+        while todo:
+            for c in children.get(todo.pop(), []):
+                if c not in found:
+                    found.add(c)
+                    todo.append(c)
+        return found
+
+    def define_genre(self, media_type, name, description=None, top_level=None, parents=None) -> dict:
+        """Add a genre to a type's tree, or update one already there. Only the arguments
+        you pass change: description ("" clears it), top_level (an overarching genre or
+        not) and parents (a list or "Rock, Jazz"; replaces the current parents, and any
+        parent not in the tree yet is added to it)."""
+        if media_type not in MEDIA_TYPES:
+            raise ValueError(f"Unknown media type {media_type!r}")
+        names = split_genres(name)
+        if len(names) != 1:
+            raise ValueError("Give exactly one genre name")
+        name = names[0]
+        k = genre_key(name)
+        self._file_genres(media_type)
+        row = self.conn.execute("SELECT * FROM genre_defs WHERE media_type = ? AND key = ?",
+                                (media_type, k)).fetchone()
+        if row is None:
+            self.conn.execute("INSERT INTO genre_defs (media_type, key, name) VALUES (?, ?, ?)",
+                              (media_type, k, name))
+        if description is not None:
+            self.conn.execute("UPDATE genre_defs SET description = ? WHERE media_type = ? AND key = ?",
+                              (description.strip() or None, media_type, k))
+        if top_level is not None:
+            self.conn.execute("UPDATE genre_defs SET top_level = ? WHERE media_type = ? AND key = ?",
+                              (1 if top_level else 0, media_type, k))
+        if parents is not None:
+            parent_names = split_genres(parents)
+            below = self._genre_descendants(media_type, k)
+            for p in parent_names:
+                pk = genre_key(p)
+                if pk == k:
+                    self.conn.rollback()
+                    raise ValueError(f"“{name}” can't be its own parent")
+                if pk in below:
+                    self.conn.rollback()
+                    raise ValueError(f"“{p}” is already under “{name}”, so it can't also be above it")
+            self.conn.execute("DELETE FROM genre_links WHERE media_type = ? AND child_key = ?", (media_type, k))
+            for p in parent_names:
+                self.conn.execute("INSERT OR IGNORE INTO genre_defs (media_type, key, name) VALUES (?, ?, ?)",
+                                  (media_type, genre_key(p), p))
+                self.conn.execute("INSERT OR IGNORE INTO genre_links (media_type, parent_key, child_key) "
+                                  "VALUES (?, ?, ?)", (media_type, genre_key(p), k))
+        self.conn.commit()
+        return self.genre_info(media_type, name)
+
+    def genre_info(self, media_type, name) -> dict | None:
+        """One genre's definition: name, description, top_level, parents and children (names)."""
+        k = genre_key(name)
+        row = self.conn.execute("SELECT * FROM genre_defs WHERE media_type = ? AND key = ?",
+                                (media_type, k)).fetchone()
+        if row is None:
+            return None
+        rel = lambda sql: [r[0] for r in self.conn.execute(sql, (media_type, k))]
+        return {"name": row["name"], "key": k, "description": row["description"],
+                "top_level": bool(row["top_level"]),
+                "parents": sorted(rel("SELECT d.name FROM genre_links l JOIN genre_defs d ON d.media_type = "
+                                      "l.media_type AND d.key = l.parent_key WHERE l.media_type = ? "
+                                      "AND l.child_key = ?"), key=sort_name),
+                "children": sorted(rel("SELECT d.name FROM genre_links l JOIN genre_defs d ON d.media_type = "
+                                       "l.media_type AND d.key = l.child_key WHERE l.media_type = ? "
+                                       "AND l.parent_key = ?"), key=sort_name)}
+
+    def genre_tree(self, media_type) -> dict:
+        """The Genres page for one media type. Returns
+            top            overarching genres, alphabetical
+            uncategorized  genres with no parent that aren't overarching
+            names          every genre name in the tree (for autocomplete)
+        Each genre is a dict: name, key, description, top_level, count (items with exactly
+        this genre), total (items in it or any genre below it), names (it and every genre
+        below it), covers (up to 3 cover URLs from those items), parents (names) and
+        children (more genre dicts). A genre with several parents appears under each."""
+        if media_type not in MEDIA_TYPES:
+            raise ValueError(f"Unknown media type {media_type!r}")
+        self._file_genres(media_type)
+        defs = {r["key"]: dict(r) for r in self.conn.execute(
+            "SELECT key, name, description, top_level FROM genre_defs WHERE media_type = ?", (media_type,))}
+        children, parents = {}, {}
+        for r in self.conn.execute("SELECT parent_key, child_key FROM genre_links WHERE media_type = ?",
+                                   (media_type,)):
+            if r[0] in defs and r[1] in defs:
+                children.setdefault(r[0], []).append(r[1])
+                parents.setdefault(r[1], []).append(r[0])
+        items_by_key, covers_of = {}, {}
+        for it in self.list(media_type):
+            if it["extra"].get("cover_url"):
+                covers_of[it["id"]] = it["extra"]["cover_url"]
+            for g in it["genres"]:
+                items_by_key.setdefault(genre_key(g), []).append(it["id"])
+        by_name = lambda k: sort_name(defs[k]["name"])
+        memo = {}
+
+        def build(k, path):
+            if k in memo:
+                return memo[k]
+            kids = [build(c, path | {k}) for c in sorted(children.get(k, []), key=by_name) if c not in path]
+            own = items_by_key.get(k, [])
+            ids = list(dict.fromkeys(own + [i for kid in kids for i in kid["_ids"]]))
+            node = {**defs[k], "top_level": bool(defs[k]["top_level"]), "count": len(own), "total": len(ids),
+                    "names": list(dict.fromkeys([defs[k]["name"]] + [n for kid in kids for n in kid["names"]])),
+                    "covers": [covers_of[i] for i in ids if i in covers_of][:3],
+                    "parents": sorted((defs[p]["name"] for p in parents.get(k, [])), key=sort_name),
+                    "children": kids, "_ids": ids}
+            memo[k] = node
+            return node
+
+        keys = sorted(defs, key=by_name)
+        return {"top": [build(k, frozenset()) for k in keys if defs[k]["top_level"]],
+                "uncategorized": [build(k, frozenset()) for k in keys
+                                  if not defs[k]["top_level"] and not parents.get(k)],
+                "names": [defs[k]["name"] for k in keys]}
 
     def find_duplicates(self, media_type, title, creator=None, extra=None, format=None,
                         exclude_id=None) -> list[dict]:

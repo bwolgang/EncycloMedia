@@ -15,6 +15,8 @@ Command line interface.   python -m encyclomedia <command> ...
   locations      list storage locations (or --origins) with item counts
   genre-rename   rename a genre everywhere (or merge it into another)
   genre-remove   take a genre off every item
+  genre-tree     show a media type's genre tree (overarching genres > subgenres)
+  genre-define   add a genre to a tree, or set its description, parents or overarching flag
   lend     record lending an item; return records it coming back; loans lists what's out
   collections / collect   list collections; add items to one
   reindex  build embeddings for semantic search
@@ -139,6 +141,21 @@ def main(argv=None):
 
     gx = sub.add_parser("genre-remove", help="take a genre off every item")
     gx.add_argument("name")
+    gx.add_argument("--type", choices=MEDIA_TYPES, help="only this type's items and genre tree")
+    gr.add_argument("--type", choices=MEDIA_TYPES, help="only this type's items and genre tree")
+
+    gt = sub.add_parser("genre-tree", help="show a media type's genre tree")
+    gt.add_argument("type", choices=MEDIA_TYPES)
+    gt.add_argument("--all", action="store_true", help="include genres with nothing in them")
+
+    gd = sub.add_parser("genre-define", help="add or update a genre in a type's genre tree")
+    gd.add_argument("type", choices=MEDIA_TYPES)
+    gd.add_argument("name")
+    gd.add_argument("--description", help='what defines it ("" clears it)')
+    gd.add_argument("--parents", help='parent genres, e.g. "Rock, Psychedelia" ("" for none)')
+    gd.add_argument("--top", dest="top_level", action="store_true", default=None,
+                    help="make it an overarching genre")
+    gd.add_argument("--not-top", dest="top_level", action="store_false", help="stop it being overarching")
 
     sh = sub.add_parser("show", help="show one item")
     sh.add_argument("id", type=int)
@@ -313,12 +330,39 @@ def main(argv=None):
             if not rows:
                 print("None recorded yet.")
 
+        elif args.cmd == "genre-tree":
+            tree = cat.genre_tree(args.type)
+
+            def show(g, depth):
+                if not (g["total"] or args.all):
+                    return
+                n = f"{g['count']}" + (f" / {g['total']} with subgenres" if g["total"] != g["count"] else "")
+                print(f"{'    ' * depth}{'' if depth else '■ '}{g['name']}  ({n})")
+                for child in g["children"]:
+                    show(child, depth + 1)
+
+            for g in tree["top"]:
+                show(g, 0)
+            if any(g["total"] or args.all for g in tree["uncategorized"]):
+                print("\nUncategorized")
+                for g in tree["uncategorized"]:
+                    show(g, 1)
+
+        elif args.cmd == "genre-define":
+            info = cat.define_genre(args.type, args.name, description=args.description,
+                                    top_level=args.top_level, parents=args.parents)
+            print(f"{info['name']}{' (overarching)' if info['top_level'] else ''}")
+            if info["parents"]:
+                print("  under: " + ", ".join(info["parents"]))
+            if info["description"]:
+                print("  " + info["description"])
+
         elif args.cmd == "genre-rename":
-            n = cat.rename_genre(args.old, args.new)
+            n = cat.rename_genre(args.old, args.new, media_type=args.type)
             print(f"Updated {n} item{'s' if n != 1 else ''}.")
 
         elif args.cmd == "genre-remove":
-            n = cat.remove_genre(args.name)
+            n = cat.remove_genre(args.name, media_type=args.type)
             print(f"Removed from {n} item{'s' if n != 1 else ''}.")
 
         elif args.cmd == "remove":

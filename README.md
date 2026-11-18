@@ -200,7 +200,7 @@ An item can have any number of genres. Swimming can be both **Hip-Hop** and **Ja
 
 - **Web:** add genres as chips in the item form. Autocomplete suggests genres you've already used.
   Click a genre on any item, or use the genre dropdown, to see only items in that genre.
-  The **Genres** page shows counts per media type and lets you rename, merge or remove genres.
+  The **Genres** page arranges them into a family tree (see below).
 - **Spelling variants are one genre.** "Hip-Hop", "hip hop" and "hiphop" all resolve to the first spelling
   you used. To change that spelling everywhere, rename the genre.
 - **Merging:** renaming "Rap" to an existing "Hip-Hop" moves every Rap item into Hip-Hop.
@@ -214,6 +214,38 @@ An item can have any number of genres. Swimming can be both **Hip-Hop** and **Ja
   - Command line: repeat `--genre`, and add `--all-genres` for the "All" behaviour.
 - The genre filter is exact. `--genre "jazz rap"` returns only Jazz rap items, while a keyword search for
   "jazz rap" also matches plain jazz albums and anything mentioning rap.
+
+### The Genres page
+Laid out like a record-shop guide: each **overarching genre** gets a card with a short description, a
+stack of covers from your collection and a **Show N subgenres** button. **Uncategorized** genres sit in a
+grid at the bottom.
+
+- **One tree per media type.** Tabs switch between Books, Music, Movies and Games. Each type starts with
+  its standard overarching genres (Rock, Jazz, Hip Hop… for music; Science Fiction, Mystery & Crime… for
+  books; and so on), each with a description. The descriptions were written for EncycloMedia.
+- **Automatic filing.** When an item brings in a genre the tree hasn't seen, it's filed for you:
+  - Well-known subgenres go under their usual parents and get a description (Jazz rap goes under both
+    Hip Hop and Jazz).
+  - Otherwise a genre goes under the genre its name ends with: "Progressive death metal" goes under Metal,
+    or under Death metal if that's in your tree.
+  - Anything else goes to Uncategorized.
+  
+  After a genre has been filed once, it stays where you put it.
+- **Subgenres nest to any depth**, and a genre can have several parents. It's listed under each one, marked
+  "also in …".
+- **Counts and links:** "1 album · 4 with subgenres". The first number links to that genre alone; the
+  second number, the card title and the cover stack link to the genre and everything below it.
+- **Edit** (on any genre) changes:
+  - its name (on that tab's items only; an existing name merges the two),
+  - its description,
+  - its parent genres (comma-separated; blank for none),
+  - whether it's an overarching genre.
+  
+  The checks stop a genre from going under its own subgenre. **Remove genre** takes it off that tab's items
+  and out of the tree; its subgenres stay.
+- **+ Add a genre** creates one before any item uses it (an empty overarching genre, say). Use **Find** to
+  filter by name, and **Only genres in my collection** to hide empty ones.
+- Genre definitions live in the database, so they stay even when no item uses them.
 
 ### Auto-fill
 | Type | Source | Look up by | Setup |
@@ -279,6 +311,11 @@ python -m encyclomedia list --genre Rock --genre "Psychedelic rock" --all-genres
 python -m encyclomedia genres --type music
 python -m encyclomedia genre-rename "Rap" "Hip-Hop"           # merge
 python -m encyclomedia genre-remove "Misc"
+python -m encyclomedia genre-tree music                       # --all to include empty genres
+python -m encyclomedia genre-define music "Nu jazz" --parents "Jazz, Electronic" \
+    --description "Jazz improvisation over electronic beats"
+python -m encyclomedia genre-define music "Lo-fi" --top       # make it an overarching genre
+python -m encyclomedia genre-rename "Drama" "Plays" --type book   # only books
 python -m encyclomedia show 3
 python -m encyclomedia edit 3 --format vinyl --field label="Apple Records"
 python -m encyclomedia remove 3
