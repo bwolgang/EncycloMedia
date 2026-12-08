@@ -17,6 +17,8 @@
   fieldset.credits-set { border: 0; padding: 0; margin: 0; min-width: 0; display: grid;
                          grid-template-columns: 1fr 1fr; gap: 10px 14px; }
   fieldset.credits-set[hidden] { display: none; }
+  fieldset.title-set { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; }
+  fieldset.title-set[hidden] { display: none; }
   @media (max-width: 780px) { fieldset.credits-set { grid-template-columns: 1fr; } }
   label > input, label > select, label > textarea { margin-top: 3px; }
   .actions { display: flex; gap: 8px; margin-top: 18px; align-items: center; }
@@ -95,6 +97,16 @@
     <h2>Details</h2>
     <div class="grid">
       <label class="full">Title <input name="title" value="{{ item.title or '' }}" required></label>
+      {# Fields that belong with the title, e.g. a book's subtitle; only the selected type's are shown. #}
+      {% for t in MEDIA_TYPES if TITLE_FIELDS[t] %}
+      <fieldset class="extra title-set full" data-type="{{ t }}">
+        {% for f in TITLE_FIELDS[t] %}
+          {% set val = item.extra.get(f, '') if item.media_type == t else '' %}
+          <label>{{ label(f) }} <span class="hint">optional</span>
+            <input name="extra__{{ f }}" value="{{ val }}" placeholder="e.g. A How-to-Do-It Manual for Librarians"></label>
+        {% endfor %}
+      </fieldset>
+      {% endfor %}
       <label><span id="creatorLabel">{{ CREATOR_LABEL[item.media_type] }}</span> <input name="creator" value="{{ item.creator or '' }}"></label>
       <label><span id="yearLabel">{{ YEAR_LABEL[item.media_type] }}</span> <input name="year" inputmode="numeric" value="{{ item.year or '' }}"></label>
       <div class="full file-under">
@@ -141,7 +153,7 @@
     <fieldset class="extra" data-type="{{ t }}" style="border:0;padding:0;margin:0">
       <h2>{{ t|capitalize }} details</h2>
       <div class="grid">
-        {% for f in EXTRA_FIELDS[t] if f != 'cover_url' and f not in CREDIT_FIELDS[t] %}
+        {% for f in EXTRA_FIELDS[t] if f != 'cover_url' and f not in CREDIT_FIELDS[t] and f not in TITLE_FIELDS[t] %}
           {% set val = item.extra.get(f, '') if item.media_type == t else '' %}
           <label class="{{ 'full' if f in ('tracklist', 'cast', 'cover_url') }}">{{ label(f) }}
             {% if f == 'tracklist' %}<textarea name="extra__{{ f }}">{{ val }}</textarea>
@@ -381,7 +393,7 @@ async function lookup() {
       const img = c.extra.cover_url ? document.createElement('img') : document.createElement('div');
       if (c.extra.cover_url) { img.src = c.extra.cover_url; img.onerror = () => img.removeAttribute('src'); } else img.className = 'ph';
       const text = document.createElement('div');
-      text.textContent = c.title || '(untitled)';
+      text.textContent = (c.title || '(untitled)') + (c.extra.subtitle ? `: ${c.extra.subtitle}` : '');
       const sub = document.createElement('small');
       sub.textContent = [c.creator, c.year, c.extra.platform || c.format, c.source].filter(Boolean).join(' · ');
       text.appendChild(sub);

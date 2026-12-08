@@ -91,12 +91,20 @@ def parse_openlibrary_book(d: dict, isbn=None, first_published=None, details=Non
         year=first_published or edition_year,
         genre=", ".join(subjects[:3]) or None,
         format=(details.get("physical_format") or "").strip() or None,
-        extra={"isbn": isbn, "edition": (details.get("edition_name") or "").strip() or None,
+        extra={"subtitle": _subtitle(d.get("subtitle") or details.get("subtitle")),
+               "isbn": isbn, "edition": (details.get("edition_name") or "").strip() or None,
                "edition_year": edition_year,
                "publisher": publishers[0] if publishers else None,
                "pages": d.get("number_of_pages"),
                "cover_url": cover.get("large") or cover.get("medium")},
     )
+
+
+def _subtitle(text):
+    """Open Library subtitles sometimes keep a leading colon or trailing slash from the
+    catalog record ("/ by Gregory S. Hunter")."""
+    text = " ".join(str(text or "").split()).strip(" :;/")
+    return text or None
 
 
 def parse_openlibrary_search(data: dict) -> list[dict]:
@@ -109,7 +117,7 @@ def parse_openlibrary_search(data: dict) -> list[dict]:
             creator=", ".join(doc.get("author_name", [])) or None,
             year=doc.get("first_publish_year"),
             genre=", ".join(doc.get("subject", [])[:3]) or None,
-            extra={"isbn": isbn,
+            extra={"subtitle": _subtitle(doc.get("subtitle")), "isbn": isbn,
                    "publisher": (doc.get("publisher") or [None])[0],
                    "pages": doc.get("number_of_pages_median"),
                    "cover_url": f"https://covers.openlibrary.org/b/id/{doc['cover_i']}-M.jpg"
@@ -201,7 +209,7 @@ def _first_published_many(isbns) -> dict[str, int]:
 
 
 def books_by_title(query: str, limit=5) -> list[dict]:
-    fields = "title,author_name,first_publish_year,isbn,subject,publisher,number_of_pages_median,cover_i"
+    fields = "title,subtitle,author_name,first_publish_year,isbn,subject,publisher,number_of_pages_median,cover_i"
     return parse_openlibrary_search(
         _http(f"{OPENLIBRARY}/search.json", {"q": query, "limit": limit, "fields": fields}))
 

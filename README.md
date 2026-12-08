@@ -173,7 +173,7 @@ Each media type has its own credit fields. The main credit is shown first:
 Every item has title, creator, year, genre, format, tags and notes. Each type also has its own fields,
 stored as JSON and included in search:
 
-- **book**: illustrator, isbn, edition_year, publisher, pages, series
+- **book**: illustrator, subtitle, isbn, edition_year, publisher, pages, series
 - **music**: performers, label (record label), barcode, edition_year, tracklist, discs
 - **movie**: composer, upc, runtime, rating, cast
 - **game**: designer, platform, publisher, players, barcode
@@ -294,9 +294,20 @@ grid at the bottom.
 
 Movies and games can't be looked up by barcode because there's no free UPC database for them.
 
+#### Subtitles
+Books have a **Subtitle** field right under Title in the form, e.g. *Developing and Maintaining Practical
+Archives* with the subtitle *A How-to-Do-It Manual for Librarians*. The details page shows the subtitle in
+italics under the title, and browse cards show "Title: Subtitle". Subtitles are searchable and have a CSV
+column, `subtitle`.
+
+An ISBN or title lookup fills in the subtitle when Open Library has one. When auto-fill finds that the
+subtitle is already part of the title you typed, it leaves the Subtitle field blank. Many books have no
+subtitle, so a book is looked up for one only once: after that, a blank subtitle doesn't keep it on the
+"needs details" list. Changing its ISBN gets it looked up again.
+
 #### Filling in books from their ISBNs
 When you import a CSV, every book with an `isbn` is looked up on Open Library, and its **blank** fields are
-filled in: cover, author, first-published year, format, edition, edition year, publisher and page count.
+filled in: subtitle, cover, author, first-published year, format, edition, edition year, publisher and page count.
 Values from your CSV are always kept. Genres aren't filled in, because Open Library's subject lists are
 long and mixed.
 

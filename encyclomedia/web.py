@@ -13,7 +13,7 @@ from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_t
                    send_file, url_for)
 
 from . import autofill, covers, metadata
-from .catalog import PART_KINDS, COPY_FIELDS, COPY_LABELS, CORE_FIELDS, CREATOR_LABEL, CREDIT_FIELDS, CREDIT_LABELS, split_names, name_key, surname_first, YEAR_LABEL, DB_DEFAULT, EXTRA_FIELDS, MEDIA_TYPES, Catalog, genre_key, split_genres
+from .catalog import PART_KINDS, TITLE_FIELDS, COPY_FIELDS, COPY_LABELS, CORE_FIELDS, CREATOR_LABEL, CREDIT_FIELDS, CREDIT_LABELS, split_names, name_key, surname_first, YEAR_LABEL, DB_DEFAULT, EXTRA_FIELDS, MEDIA_TYPES, Catalog, genre_key, split_genres
 
 FIELD_LABELS = {"isbn": "ISBN", "upc": "UPC", "edition_year": "Edition year (your copy)", "cover_url": "Cover image URL", "tracklist": "Track list",
                 "discs": "Discs", "players": "Players"}
@@ -29,7 +29,7 @@ CREDIT_PHRASE = {"book": "by", "music": "by", "movie": "Directed by", "game": "D
 
 # Fields that get their own section on the details page rather than a table row.
 LIST_FIELDS = {"tracklist": ";", "cast": ","}
-HIDDEN_FIELDS = {"cover_url"}
+HIDDEN_FIELDS = {"cover_url", "subtitle"}  # the cover and subtitle have their own places
 
 
 def detail_rows(item: dict) -> list[tuple[str, str]]:
@@ -177,7 +177,7 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     app = Flask(__name__)
     app.config.update(DB_PATH=str(db_path), SECRET_KEY="encyclomedia-local",
                       MAX_CONTENT_LENGTH=covers.MAX_UPLOAD_BYTES + 1024 * 1024)
-    app.jinja_env.globals.update(part_type_guess=part_type_guess, CREDIT_PHRASE=CREDIT_PHRASE, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url, nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url,
+    app.jinja_env.globals.update(part_type_guess=part_type_guess, TITLE_FIELDS=TITLE_FIELDS, CREDIT_PHRASE=CREDIT_PHRASE, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url, nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url,
                                  genre_key=genre_key,
                                  TYPE_SLUG=TYPE_SLUG, TYPE_TITLE=TYPE_TITLE, ITEM_NOUN=ITEM_NOUN,
                                  MEDIA_TYPES=MEDIA_TYPES, EXTRA_FIELDS=EXTRA_FIELDS, COPY_FIELDS=COPY_FIELDS,

@@ -70,10 +70,14 @@ PART_KINDS = ("CD", "Vinyl", "Cassette", "DVD", "Blu-ray", "4K Blu-ray", "Game d
 COPY_LABELS = {"edition": "Edition", "location": "Location", "origin": "Origin",
                "condition": "Condition notes"}
 
+# Fields shown right under the title (a book's subtitle, e.g. "A How-to-Do-It Manual for
+# Librarians"). They're also in EXTRA_FIELDS, so search, CSV and auto-fill include them.
+TITLE_FIELDS = {"book": ("subtitle",), "music": (), "movie": (), "game": ()}
+
 # Type-specific fields, stored in the JSON `extra` column.
 # Credit fields come first so CSV exports and forms list them together.
 EXTRA_FIELDS = {
-    "book": (*CREDIT_FIELDS["book"], "isbn", "edition_year", "publisher", "pages", "series", "cover_url"),
+    "book": (*CREDIT_FIELDS["book"], "subtitle", "isbn", "edition_year", "publisher", "pages", "series", "cover_url"),
     "music": (*CREDIT_FIELDS["music"], "barcode", "edition_year", "tracklist", "discs", "cover_url"),
     "movie": (*CREDIT_FIELDS["movie"], "upc", "runtime", "rating", "cast", "cover_url"),
     "game": (*CREDIT_FIELDS["game"], "platform", "publisher", "players", "barcode", "cover_url"),
@@ -189,6 +193,13 @@ CREATE TABLE IF NOT EXISTS item_parts (
     item_id   INTEGER UNIQUE REFERENCES items(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS item_parts_by_set ON item_parts(set_id, position);
+-- Books whose ISBN has been looked up online, so details a lookup may not have (like a
+-- subtitle) aren't fetched again and again. A changed ISBN is looked up afresh.
+CREATE TABLE IF NOT EXISTS isbn_lookups (
+    item_id     INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    isbn        TEXT NOT NULL,
+    looked_up_on TEXT NOT NULL DEFAULT CURRENT_DATE
+);
 """
 
 FTS_SCHEMA = """
@@ -1349,6 +1360,15 @@ class Catalog:
         rows = self.conn.execute("SELECT c.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id "
                                  "WHERE ci.item_id = ?", (item_id,))
         return sorted((self._collection_dict(r) for r in rows), key=lambda c: sort_name(c["name"]))
+
+    # ------------------------------------------------------------------ ISBN lookups
+    def mark_looked_up(self, item_id, isbn) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO isbn_lookups (item_id, isbn) VALUES (?, ?)", (item_id, isbn))
+        self.conn.commit()
+
+    def looked_up_isbns(self) -> dict[int, str]:
+        """{book id: the ISBN it was last looked up by}."""
+        return {r[0]: r[1] for r in self.conn.execute("SELECT item_id, isbn FROM isbn_lookups")}
 
     # ------------------------------------------------------------------ sets (parts)
     def _part_dict(self, row, n=None) -> dict:

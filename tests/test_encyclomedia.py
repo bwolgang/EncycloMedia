@@ -2183,3 +2183,61 @@ def test_web_sets(tmp_path):
     assert "part of another set" in client.get(f"/item/{films[0]}").get_data(as_text=True)
     # Deleting the box set says what goes with it.
     assert "6 linked part entries" in client.get(f"/item/{box}").get_data(as_text=True)
+
+
+# --------------------------------------------------------------------------- subtitles
+ARCHIVES_ED = {"title": "Developing and Maintaining Practical Archives",
+               "subtitle": "A How-to-Do-It Manual for Librarians",
+               "authors": [{"name": "Gregory S. Hunter"}], "publish_date": "2020",
+               "publishers": [{"name": "American Library Association"}], "number_of_pages": 320}
+
+
+def test_subtitle_from_isbn_lookup(tmp_path, monkeypatch):
+    monkeypatch.setattr(metadata, "_http", fake_openlibrary({"9780838912775": ARCHIVES_ED},
+                                                            years={"9780838912775": 1997}))
+    cand = metadata.books_by_isbn("978-0-8389-1277-5")[0]
+    assert cand["title"] == "Developing and Maintaining Practical Archives"
+    assert cand["extra"]["subtitle"] == "A How-to-Do-It Manual for Librarians" and cand["year"] == 1997
+    assert metadata._subtitle(" : a how-to-do-it manual / ") == "a how-to-do-it manual"
+    assert "subtitle" in metadata.parse_openlibrary_search(
+        {"docs": [{"title": "X", "subtitle": "Y"}]})[0]["extra"]
+
+    c = Catalog(tmp_path / "b.db")
+    book = c.add("book", "Developing and Maintaining Practical Archives", extra={"isbn": "9780838912775"})
+    same = c.add("book", "Developing and Maintaining Practical Archives: A How-to-Do-It Manual for Librarians",
+                 extra={"isbn": "9780838912775"})
+    lookup = lambda isbns: metadata.books_by_isbns(isbns, pause=0)
+    autofill.autofill_books(c, [book, same], lookup=lookup)
+    assert c.get(book)["extra"]["subtitle"] == "A How-to-Do-It Manual for Librarians"
+    assert "subtitle" not in c.get(same)["extra"]                # already part of its title
+    assert c.search("how-to-do-it manual")[0]["id"] in (book, same)
+    # A book whose lookup had no subtitle isn't flagged for another lookup because of it...
+    plain = c.add("book", "Plain", creator="A", year=2000, format="Paperback", extra={
+        "isbn": "9780000000002", "cover_url": "x", "edition": "1st", "edition_year": 2000, "publisher": "P", "pages": 9})
+    assert plain in autofill.books_needing_details(c)          # never looked up: may have one
+    c.mark_looked_up(plain, "9780000000002")
+    assert plain not in autofill.books_needing_details(c)
+    c.update(plain, extra={**c.get(plain)["extra"], "isbn": "9780547928227"})
+    assert plain in autofill.books_needing_details(c)          # ...until its ISBN changes
+    # CSV keeps it.
+    assert "subtitle" in c.export_csv("book").splitlines()[0]
+
+
+def test_web_subtitle(tmp_path):
+    db = tmp_path / "w.db"
+    c = Catalog(db)
+    book = c.add("book", "Developing and Maintaining Practical Archives", creator="Gregory S. Hunter",
+                 extra={"subtitle": "A How-to-Do-It Manual for Librarians"})
+    c.conn.close()
+    app = create_app(db)
+    app.testing = True
+    client = app.test_client()
+    page = client.get(f"/item/{book}").get_data(as_text=True)
+    assert '<p class="subtitle">A How-to-Do-It Manual for Librarians</p>' in page
+    assert "<dt>Subtitle</dt>" not in page
+    assert 'class="subtitle">: A How-to-Do-It Manual' in client.get("/books").get_data(as_text=True)
+    form = client.get(f"/item/{book}/edit").get_data(as_text=True)
+    assert form.count('name="extra__subtitle"') == 1
+    client.post(f"/item/{book}/edit", data={"media_type": "book", "title": "Developing and Maintaining Practical Archives",
+                                            "extra__subtitle": "A How-To-Do-It Manual"})
+    assert Catalog(db).get(book)["extra"]["subtitle"] == "A How-To-Do-It Manual"

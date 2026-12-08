@@ -15,7 +15,10 @@ from . import metadata
 
 # Fields copied from a lookup when the item's own value is blank.
 CORE_FILL = ("creator", "year", "format")
-EXTRA_FILL = ("cover_url", "edition", "edition_year", "publisher", "pages")
+EXTRA_FILL = ("subtitle", "cover_url", "edition", "edition_year", "publisher", "pages")
+# Many books have no subtitle, so a blank one only counts as "missing" until the book's
+# ISBN has been looked up once.
+ONCE_FILL = ("subtitle",)
 
 
 @dataclass
@@ -55,13 +58,22 @@ def _short_list(names, limit=4) -> str:
     return shown + (f" and {len(names) - limit} more" if len(names) > limit else "")
 
 
-def _missing(item: dict) -> bool:
-    return any(not item.get(f) for f in CORE_FILL) or any(not item["extra"].get(f) for f in EXTRA_FILL)
+def _missing(item: dict, looked_up: bool = False) -> bool:
+    return (any(not item.get(f) for f in CORE_FILL)
+            or any(not item["extra"].get(f) for f in EXTRA_FILL if not (looked_up and f in ONCE_FILL)))
 
 
 def books_needing_details(catalog) -> list[int]:
     """Ids of books that have an ISBN but are missing details a lookup could fill."""
-    return [it["id"] for it in catalog.list("book") if it["extra"].get("isbn") and _missing(it)]
+    done = catalog.looked_up_isbns()
+    return [it["id"] for it in catalog.list("book") if it["extra"].get("isbn")
+            and _missing(it, done.get(it["id"]) == metadata.normalize_isbn(it["extra"]["isbn"]))]
+
+
+def _redundant_subtitle(item: dict, subtitle: str) -> bool:
+    """True if the title already includes the subtitle ("Dune: The Graphic Novel")."""
+    squash = lambda t: "".join(ch for ch in str(t).casefold() if ch.isalnum())
+    return bool(squash(subtitle)) and squash(subtitle) in squash(item.get("title"))
 
 
 def autofill_books(catalog, item_ids=None, lookup=None) -> AutofillReport:
@@ -96,9 +108,12 @@ def autofill_books(catalog, item_ids=None, lookup=None) -> AutofillReport:
         if cand is None:
             report.not_found.append(f"{item['title']} ({isbn})")
             continue
+        catalog.mark_looked_up(item["id"], isbn)
         core = {f: cand[f] for f in CORE_FILL if not item.get(f) and cand.get(f)}
         extra_new = {f: cand["extra"][f] for f in EXTRA_FILL
                      if not item["extra"].get(f) and cand["extra"].get(f)}
+        if extra_new.get("subtitle") and _redundant_subtitle(item, extra_new["subtitle"]):
+            del extra_new["subtitle"]
         if core or extra_new:
             catalog.update(item["id"], extra={**item["extra"], **extra_new}, **core)
             report.filled.append(item["title"])

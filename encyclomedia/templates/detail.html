@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set active_tab = item.media_type %}
-{% block title %}{{ item.title }} · EncycloMedia{% endblock %}
+{% block title %}{{ item.title }}{% if item.extra.subtitle %}: {{ item.extra.subtitle }}{% endif %} · EncycloMedia{% endblock %}
 {% block head %}
 <style>
   .crumbs { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
@@ -23,6 +23,8 @@
   .actions .btn, .actions button { width: 100%; text-align: center; }
   .actions form { margin: 0; }
   h1 { font-family: Georgia, "Times New Roman", serif; font-size: 34px; line-height: 1.15; margin: 10px 0 6px; }
+  .subtitle { font-family: Georgia, "Times New Roman", serif; font-style: italic; font-size: 21px;
+              line-height: 1.3; color: var(--muted); margin: -2px 0 10px; }
   .credit { font-size: 17px; margin: 0 0 12px; }
   .credit a { color: inherit; text-decoration-color: var(--line); }
   .credit a:hover { color: var(--accent); }
@@ -188,6 +190,7 @@
     {% endif %}
     <span class="pill t-{{ t }}">{{ t }}</span>
     <h1>{{ item.title }}</h1>
+    {% if item.extra.subtitle %}<p class="subtitle">{{ item.extra.subtitle }}</p>{% endif %}
     {% if item.creator %}
       <p class="credit">{{ CREDIT_PHRASE[t] }} <a href="{{ url_for('index', q=item.creator) }}" title="Everything by {{ item.creator }}">{{ item.creator }}</a></p>
     {% endif %}
