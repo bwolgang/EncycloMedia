@@ -85,6 +85,44 @@
                 font-size: 22px; color: var(--muted); }
   .rel b { display: block; font-size: 14px; line-height: 1.3; margin-top: 3px; }
   .rel small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .partof { display: flex; gap: 10px; align-items: center; padding: 10px 14px; margin: 0 0 16px; font-size: 14px;
+            background: var(--chip); border: 1px solid var(--line); border-radius: 10px; }
+  .partof b a { color: inherit; }
+  .contents ol { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line);
+                 border-radius: 10px; overflow: hidden; }
+  .contents li { padding: 9px 12px; border-bottom: 1px solid var(--line); scroll-margin-top: 12px; }
+  .contents li:last-child { border-bottom: 0; }
+  .contents li:target { background: var(--chip); }
+  .part-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+  .part-n { font-family: Georgia, serif; color: var(--muted); text-align: right; }
+  .part-kind { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; margin-right: 6px;
+               border: 1px solid var(--line); background: var(--bg); color: var(--muted); vertical-align: 1px; }
+  .part-name a { color: inherit; font-weight: 600; }
+  .part-name a:hover { color: var(--accent); }
+  .part-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .part-missing { font-size: 11px; font-weight: 600; color: var(--err); border: 1px solid currentColor;
+                  border-radius: 999px; padding: 0 7px; margin-left: 6px; }
+  li.missing .part-name { opacity: .6; }
+  .part-tools { display: flex; gap: 2px; align-items: center; }
+  .part-tools form { margin: 0; }
+  .part-tools button { padding: 3px 8px; font-size: 13px; line-height: 1.2; color: var(--muted); }
+  .part-tools button:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+  .part-tools button:disabled { opacity: .35; }
+  .part-edit { margin: 10px 0 2px 36px; display: grid; gap: 10px; }
+  .part-edit form, form.add-part { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 0; }
+  .part-edit label, form.add-part label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); flex: 1 1 140px; }
+  .part-edit label.check, form.add-part label.check { display: flex; align-items: center; gap: 6px; flex: 0 0 auto;
+                                                      color: var(--ink); font-size: 13px; padding-bottom: 8px; }
+  .part-edit label.check input, form.add-part label.check input { width: auto; }
+  form.add-part label.narrow { flex: 0 0 80px; }
+  .part-edit .sep { flex-basis: 100%; height: 0; }
+  details.add-parts { margin-top: 10px; }
+  details.add-parts > summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+  details.add-parts[open] { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  details.add-parts .hint { font-size: 12px; color: var(--muted); margin: 8px 0 10px; }
+  .contents .summary-line { font-size: 13px; color: var(--muted); margin: -4px 0 10px; }
+  @media (max-width: 520px) { .part-row { grid-template-columns: 22px minmax(0, 1fr); }
+    .part-tools { grid-column: 2; } .part-edit { margin-left: 0; } }
   @media (max-width: 720px) {
     .detail { grid-template-columns: 1fr; gap: 20px; }
     .cover-col { display: grid; grid-template-columns: 140px 1fr; gap: 14px; align-items: start; }
@@ -135,7 +173,7 @@
         <a class="btn" href="{{ url }}" target="_blank" rel="noopener">View on {{ name }} ↗</a>
       {% endfor %}
       <form method="post" action="{{ url_for('delete', item_id=item.id) }}"
-            data-msg="Delete “{{ item.title }}” from your catalog? This can't be undone."
+            data-msg="Delete “{{ item.title }}” from your catalog?{% set linked = parts|selectattr('item')|list %}{% if linked %} Its {{ linked|length }} linked part entr{{ 'y' if linked|length == 1 else 'ies' }} ({{ linked|map(attribute='name')|join(', ') }}) will be deleted too.{% endif %} This can't be undone."
             onsubmit="return confirm(this.dataset.msg)">
         <button class="danger" type="submit">Delete</button>
       </form>
@@ -143,6 +181,11 @@
   </div>
 
   <div class="info">
+    {% if holder %}
+      <p class="partof"><span class="part-kind">{{ holder.part.kind }}</span>
+        <span>Part {{ holder.part.n }} of <b><a href="{{ url_for('item', item_id=holder.set.id) }}#part-{{ holder.part.id }}">{{ holder.set.title }}</a></b>.
+        It's stored, lent and counted with the set.</span></p>
+    {% endif %}
     <span class="pill t-{{ t }}">{{ t }}</span>
     <h1>{{ item.title }}</h1>
     {% if item.creator %}
@@ -178,8 +221,104 @@
       </dl>
     {% endif %}
 
+    {% if not holder %}
+    <section id="contents" class="contents">
+      {% if parts %}
+        <h2>Contents</h2>
+        {% set missing = parts|selectattr('missing')|list %}
+        <p class="summary-line">{{ parts|length }} part{{ '' if parts|length == 1 else 's' }}{% if missing %} · <span style="color: var(--err)">{{ missing|length }} missing</span>{% endif %}</p>
+        <ol>
+          {% for p in parts %}
+          <li id="part-{{ p.id }}" class="{{ 'missing' if p.missing }}">
+            <div class="part-row">
+              <span class="part-n">{{ p.n }}</span>
+              <div>
+                <div class="part-name"><span class="part-kind">{{ p.kind }}</span>
+                  {% if p.item %}<a href="{{ url_for('item', item_id=p.item.id) }}">{{ p.item.title }}</a>
+                  {% else %}{{ p.label or '' }}{% endif %}
+                  {% if p.missing %}<span class="part-missing">Missing</span>{% endif %}</div>
+                {% if p.item and item_summary(p.item) or p.item and p.label and p.label != p.item.title or p.condition %}
+                <div class="part-sub">
+                  {%- set bits = [] -%}
+                  {%- if p.item and p.label and p.label != p.item.title %}{% set _ = bits.append(p.label) %}{% endif -%}
+                  {%- if p.item and item_summary(p.item) %}{% set _ = bits.append(item_summary(p.item)) %}{% endif -%}
+                  {%- if p.condition %}{% set _ = bits.append('Condition: ' ~ p.condition) %}{% endif -%}
+                  {{ bits|join(' · ') }}</div>
+                {% endif %}
+              </div>
+              <div class="part-tools">
+                <form method="post" action="{{ url_for('part_move', part_id=p.id) }}"><input type="hidden" name="dir" value="up">
+                  <button type="submit" title="Move up" aria-label="Move {{ p.name }} up" {{ 'disabled' if loop.first }}>↑</button></form>
+                <form method="post" action="{{ url_for('part_move', part_id=p.id) }}"><input type="hidden" name="dir" value="down">
+                  <button type="submit" title="Move down" aria-label="Move {{ p.name }} down" {{ 'disabled' if loop.last }}>↓</button></form>
+                <button type="button" data-part-edit title="Edit this part" aria-label="Edit {{ p.name }}">Edit</button>
+                <form method="post" action="{{ url_for('part_remove', part_id=p.id) }}"
+                      data-msg="{{ ('Take “' ~ p.name ~ '” out of this set? Its entry stays in your catalog, on its own.') if p.item else ('Remove “' ~ p.name ~ '” from the contents?') }}"
+                      onsubmit="return confirm(this.dataset.msg)">
+                  <button type="submit" title="{{ 'Take out of the set' if p.item else 'Remove' }}" aria-label="Remove {{ p.name }}">✕</button></form>
+              </div>
+            </div>
+            <div class="part-edit" hidden>
+              <form method="post" action="{{ url_for('part_edit', part_id=p.id) }}">
+                <label>Kind <input name="kind" value="{{ p.kind }}" list="partKinds" required></label>
+                <label>Label <input name="label" value="{{ p.label or '' }}" placeholder="e.g. Live performance"></label>
+                <label>Condition <input name="condition" value="{{ p.condition or '' }}" placeholder="e.g. Corner creased"></label>
+                <label class="check"><input type="checkbox" name="missing" value="1" {{ 'checked' if p.missing }}> Missing</label>
+                <button class="primary" type="submit">Save</button>
+              </form>
+              {% if p.item %}
+                <form method="post" action="{{ url_for('part_link', part_id=p.id) }}">
+                  <span class="muted" style="font-size:13px">Linked to its own {{ ITEM_NOUN[p.item.media_type] }} entry.</span>
+                  <button type="submit" name="unlink" value="1">Unlink (keep it as a separate entry)</button>
+                </form>
+              {% else %}
+                <form method="post" action="{{ url_for('part_entry', part_id=p.id) }}">
+                  <label>Give it its own entry, for details like runtime, cast or pages
+                    <select name="media_type">{% for mt in MEDIA_TYPES %}<option value="{{ mt }}" {{ 'selected' if mt == part_type_guess(p.kind, t) }}>{{ ITEM_NOUN[mt]|capitalize }} entry</option>{% endfor %}</select></label>
+                  <button type="submit">Create entry</button>
+                </form>
+                {% if linkable %}
+                <form method="post" action="{{ url_for('part_link', part_id=p.id) }}">
+                  <label>…or link an entry already in your catalog
+                    <input name="link" list="linkable" placeholder="Start typing a title" autocomplete="off"></label>
+                  <button type="submit">Link</button>
+                </form>
+                {% endif %}
+              {% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+      {% endif %}
+      <details class="add-parts" {{ 'open' if request.args.get('add_parts') }}>
+        <summary>{{ '+ Add a part' if parts else '+ Add parts: make this a box set or deluxe edition' }}</summary>
+        <p class="hint">List everything that came with it: discs, books, photos, posters… A part can be a simple line,
+          or have its own full entry (each film in a box set, say), which is shown inside this set rather than on its own.</p>
+        <form class="add-part" method="post" action="{{ url_for('part_add', item_id=item.id) }}">
+          <label>Kind <input name="kind" list="partKinds" required placeholder="e.g. DVD"></label>
+          <label>Label <span class="muted">optional</span> <input name="label" placeholder="e.g. Live performance"></label>
+          <label>Condition <span class="muted">optional</span> <input name="condition"></label>
+          <label class="narrow">How many <input type="number" name="count" value="1" min="1" max="100"></label>
+          <label class="check"><input type="checkbox" name="missing" value="1"> Missing</label>
+          <label>Details
+            <select name="entry_type">
+              <option value="">Just list it</option>
+              {% for mt in MEDIA_TYPES %}<option value="{{ mt }}">Give it a full {{ ITEM_NOUN[mt] }} entry</option>{% endfor %}
+            </select></label>
+          {% if linkable %}
+          <label>…or link an entry already in your catalog
+            <input name="link" list="linkable" placeholder="Start typing a title" autocomplete="off"></label>
+          {% endif %}
+          <button class="primary" type="submit">Add</button>
+        </form>
+      </details>
+      <datalist id="partKinds">{% for k in part_kinds %}<option value="{{ k }}">{% endfor %}</datalist>
+      {% if linkable %}<datalist id="linkable">{% for i in linkable %}<option value="{{ i.title }}{% if item_summary(i) %} — {{ item_summary(i) }}{% endif %} #{{ i.id }}">{% endfor %}</datalist>{% endif %}
+    </section>
+    {% endif %}
+
     <section>
-      <h2>Your copy</h2>
+      <h2>Your copy{% if holder %} <span style="text-transform:none;letter-spacing:0">(the set's)</span>{% endif %}</h2>
       {% if copy_details %}
         <dl class="facts copy">
           {% for field, name, value in copy_details %}
@@ -192,6 +331,9 @@
             </dd>
           {% endfor %}
         </dl>
+      {% elif holder %}
+        <p class="muted empty-copy">Recorded on the set,
+          <a href="{{ url_for('item', item_id=holder.set.id) }}">{{ holder.set.title }}</a>. Nothing recorded there yet.</p>
       {% else %}
         <p class="muted empty-copy">No edition, location, origin or condition recorded yet.
           <a href="{{ url_for('edit', item_id=item.id) }}">Add them</a></p>
@@ -201,7 +343,12 @@
     <section id="circulation" class="circulation">
       <h2>Circulation</h2>
       <div class="circ-box">
-        {% if loan %}
+        {% if holder %}
+          <div class="status {{ ('overdue' if loan.overdue else 'out') if loan else 'in' }}"><span class="dot"></span>
+            <div><b>{{ ('On loan to ' ~ loan.borrower ~ ', with the set') if loan else 'Available' }}</b>
+              <div class="muted">Lent as part of <a href="{{ url_for('item', item_id=holder.set.id) }}#circulation">{{ holder.set.title }}</a>.
+                Lend or return the whole set from its page.</div></div></div>
+        {% elif loan %}
           <div class="status {{ 'overdue' if loan.overdue else 'out' }}">
             <span class="dot"></span>
             <div>
@@ -343,6 +490,12 @@
 </section>
 {% endif %}
 <script>
+// Edit on a set's part opens its edit panel.
+document.querySelectorAll('[data-part-edit]').forEach(btn => btn.addEventListener('click', () => {
+  const panel = btn.closest('li').querySelector('.part-edit');
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) panel.querySelector('input[name=label]').focus();
+}));
 // Drag an image file onto the cover to replace it.
 (() => {
   const col = document.querySelector('.cover-col'), input = document.getElementById('quickCover');

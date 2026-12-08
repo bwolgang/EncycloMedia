@@ -13,7 +13,7 @@ from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_t
                    send_file, url_for)
 
 from . import autofill, covers, metadata
-from .catalog import COPY_FIELDS, COPY_LABELS, CORE_FIELDS, CREATOR_LABEL, CREDIT_FIELDS, CREDIT_LABELS, split_names, name_key, surname_first, YEAR_LABEL, DB_DEFAULT, EXTRA_FIELDS, MEDIA_TYPES, Catalog, genre_key, split_genres
+from .catalog import PART_KINDS, COPY_FIELDS, COPY_LABELS, CORE_FIELDS, CREATOR_LABEL, CREDIT_FIELDS, CREDIT_LABELS, split_names, name_key, surname_first, YEAR_LABEL, DB_DEFAULT, EXTRA_FIELDS, MEDIA_TYPES, Catalog, genre_key, split_genres
 
 FIELD_LABELS = {"isbn": "ISBN", "upc": "UPC", "edition_year": "Edition year (your copy)", "cover_url": "Cover image URL", "tracklist": "Track list",
                 "discs": "Discs", "players": "Players"}
@@ -73,6 +73,18 @@ TYPE_SLUG = {"book": "books", "music": "music", "movie": "movies", "game": "game
 SLUG_TYPE = {slug: t for t, slug in TYPE_SLUG.items()}
 TYPE_TITLE = {"book": "Books", "music": "Music", "movie": "Movies", "game": "Games"}
 ITEM_NOUN = {"book": "book", "music": "album", "movie": "movie", "game": "game"}
+
+
+def part_type_guess(kind, default) -> str:
+    """What kind of entry a part probably is: a DVD is a movie, a booklet a book..."""
+    k = str(kind or "").casefold()
+    for words, media_type in ((("dvd", "blu-ray", "bluray", "vhs", "laserdisc", "film"), "movie"),
+                              (("cd", "vinyl", "lp", "cassette", "record", "sacd"), "music"),
+                              (("book", "comic", "novel", "zine"), "book"),
+                              (("game", "cartridge", "cart"), "game")):
+        if any(w in k for w in words):
+            return media_type
+    return default
 
 
 def browse_url(params: dict, drop=None, **overrides) -> str:
@@ -165,7 +177,7 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     app = Flask(__name__)
     app.config.update(DB_PATH=str(db_path), SECRET_KEY="encyclomedia-local",
                       MAX_CONTENT_LENGTH=covers.MAX_UPLOAD_BYTES + 1024 * 1024)
-    app.jinja_env.globals.update(CREDIT_PHRASE=CREDIT_PHRASE, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url, nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url,
+    app.jinja_env.globals.update(part_type_guess=part_type_guess, CREDIT_PHRASE=CREDIT_PHRASE, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url, nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url,
                                  genre_key=genre_key,
                                  TYPE_SLUG=TYPE_SLUG, TYPE_TITLE=TYPE_TITLE, ITEM_NOUN=ITEM_NOUN,
                                  MEDIA_TYPES=MEDIA_TYPES, EXTRA_FIELDS=EXTRA_FIELDS, COPY_FIELDS=COPY_FIELDS,
@@ -304,9 +316,12 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
                                location=location, origin=origin, genre_match=genre_match)
             if not items and not (genres or location or origin):
                 suggestions = cat.suggest(q)
-        else:
+        elif genres or location or origin:
             items = cat.list(media_type, genres, location=location, origin=origin, sort=sort,
                              genre_match=genre_match)
+        else:
+            items = cat.list(media_type, sort=sort, include_parts=False)
+        items = fold_parts(cat, items)
         loans = cat.current_loans_by_item()
         genre_options = cat.genres(media_type)
         needing = len(autofill.books_needing_details(cat)) if media_type == "book" else 0
@@ -316,7 +331,30 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
                                books_needing_details=needing,
                                location=location, origin=origin, sort=sort, sorts=sorts,
                                genre_options=genre_options, mode="hybrid" if semantic else "keyword",
-                               counts=cat.counts(), suggestions=suggestions)
+                               counts=cat.counts(), suggestions=suggestions, sets=cat.set_summaries())
+
+    def fold_parts(cat, items):
+        """Entries that are parts of a set are shown inside the set's card: each one found
+        (by a search or filter) is replaced by its set, which notes the parts that matched."""
+        owner = cat.set_index()
+        if not owner:
+            return items
+        out, placed = [], {}
+        for it in items:
+            set_id = owner.get(it["id"])
+            if set_id is None:
+                if it["id"] in placed:
+                    continue
+                placed[it["id"]] = it
+                out.append(it)
+                continue
+            holder = placed.get(set_id)
+            if holder is None:
+                holder = cat.get(set_id)
+                placed[set_id] = holder
+                out.append(holder)
+            holder.setdefault("matched_parts", []).append(it)
+        return out
 
     @app.route("/artists", methods=["GET", "POST"])
     def artists_page():
@@ -443,12 +481,118 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         """Read-only details page."""
         cat = catalog()
         current = cat.get(item_id) or abort(404)
+        holder = cat.set_of(item_id)
+        parts = [] if holder else cat.parts(item_id)
+        linkable = []
+        if not holder:
+            owner = cat.set_index()
+            sets = set(cat.set_summaries())
+            linkable = [i for i in cat.list(sort="title") if i["id"] != item_id and i["id"] not in owner
+                        and i["id"] not in sets]
         return render_template("detail.html", item=current, details=detail_rows(current),
-                               copy_details=copy_rows(current), credits=credit_rows(current),
+                               copy_details=copy_rows(holder["set"] if holder else current),
+                               credits=credit_rows(current), holder=holder, parts=parts,
+                               part_kinds=PART_KINDS, linkable=linkable,
                                links=external_links(current), related=cat.similar(item_id),
-                               loan=cat.current_loan(item_id), loan_history=cat.loan_history(item_id),
+                               loan=cat.current_loan(holder["set"]["id"] if holder else item_id),
+                               loan_history=cat.loan_history(item_id),
                                borrowers=cat.borrowers(), today=date.today().isoformat(),
                                in_collections=cat.collections_for_item(item_id), all_collections=cat.collections())
+
+    # ---------------------------------------------------------------- sets (parts)
+    def back_to_contents(set_id, part_id=None):
+        return redirect(url_for("item", item_id=set_id) + (f"#part-{part_id}" if part_id else "#contents"))
+
+    def part_or_404(part_id):
+        part = catalog().part(part_id)
+        if part is None:
+            abort(404)
+        return part
+
+    @app.post("/item/<int:item_id>/parts")
+    def part_add(item_id):
+        """Add parts to a set: simple ones, several numbered ones, or an existing entry linked in."""
+        cat = catalog()
+        cat.get(item_id) or abort(404)
+        f = request.form
+        try:
+            link = f.get("link", "").strip()
+            link_id = None
+            if link:
+                m = re.search(r"#(\d+)\s*$", link)
+                link_id = int(m.group(1)) if m else None
+                if link_id is None:
+                    raise ValueError("Pick the entry to link from the list.")
+            ids = cat.add_part(item_id, f.get("kind"), f.get("label"), f.get("condition"),
+                               missing=bool(f.get("missing")), item_id=link_id,
+                               count=f.get("count", 1, type=int) or 1)
+            if f.get("entry_type") in MEDIA_TYPES and not link_id and len(ids) == 1:
+                new_id = cat.make_part_entry(ids[0], f["entry_type"])
+                flash("Part added with its own entry. Fill in its details (or use auto-fill), then save.", "ok")
+                return redirect(url_for("edit", item_id=new_id))
+            flash(f"Added {len(ids)} parts." if len(ids) > 1 else "Part added.", "ok")
+            return back_to_contents(item_id, ids[-1])
+        except ValueError as e:
+            flash(str(e), "error")
+            return back_to_contents(item_id)
+
+    @app.post("/parts/<int:part_id>/edit")
+    def part_edit(part_id):
+        part = part_or_404(part_id)
+        f = request.form
+        try:
+            catalog().update_part(part_id, kind=f.get("kind"), label=f.get("label", ""),
+                                  condition=f.get("condition", ""), missing=bool(f.get("missing")))
+            flash("Part saved.", "ok")
+        except ValueError as e:
+            flash(str(e), "error")
+        return back_to_contents(part["set_id"], part_id)
+
+    @app.post("/parts/<int:part_id>/remove")
+    def part_remove(part_id):
+        part = catalog().remove_part(part_id) or abort(404)
+        if part["item"]:
+            flash(f"Took “{part['name']}” out of the set. Its entry is still in your catalog, now on its own.", "ok")
+        else:
+            flash(f"Removed “{part['name']}”.", "ok")
+        return back_to_contents(part["set_id"])
+
+    @app.post("/parts/<int:part_id>/move")
+    def part_move(part_id):
+        part = part_or_404(part_id)
+        catalog().move_part(part_id, -1 if request.form.get("dir") == "up" else 1)
+        return back_to_contents(part["set_id"], part_id)
+
+    @app.post("/parts/<int:part_id>/link")
+    def part_link(part_id):
+        """Link an entry already in the catalog to a part (or unlink it)."""
+        part = part_or_404(part_id)
+        cat = catalog()
+        try:
+            if request.form.get("unlink"):
+                cat.link_part(part_id, None)
+                flash("Unlinked. The entry is in your catalog on its own again.", "ok")
+            else:
+                m = re.search(r"#(\d+)\s*$", request.form.get("link", ""))
+                if not m:
+                    raise ValueError("Pick the entry to link from the list.")
+                cat.link_part(part_id, int(m.group(1)))
+                flash("Linked.", "ok")
+        except ValueError as e:
+            flash(str(e), "error")
+        return back_to_contents(part["set_id"], part_id)
+
+    @app.post("/parts/<int:part_id>/entry")
+    def part_entry(part_id):
+        """Give a part its own full entry (a film in a box set, say) and open it for editing."""
+        part = part_or_404(part_id)
+        media_type = request.form.get("media_type")
+        if media_type not in MEDIA_TYPES:
+            flash("Pick what kind of entry it is.", "error")
+            return back_to_contents(part["set_id"], part_id)
+        new_id = catalog().make_part_entry(part_id, media_type)
+        flash("Fill in this part's details (or use auto-fill), then save.", "ok")
+        return redirect(url_for("edit", item_id=new_id))
 
     # ---------------------------------------------------------------- circulation
     @app.post("/item/<int:item_id>/lend")
@@ -620,15 +764,22 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
             if not apply_cover_upload(item_id):
                 return redirect(url_for("edit", item_id=item_id))
             flash(f"Saved “{core['title'].strip()}”.", "ok")
+            holder = cat.set_of(item_id)
+            if holder:  # a part: back to the set it belongs to
+                return redirect(url_for("item", item_id=holder["set"]["id"]) + f"#part-{holder['part']['id']}")
             return redirect(url_for("index"))
-        return render_template("form.html", item=current, **genre_context(), **file_under_context(cat, current))
+        return render_template("form.html", item=current, holder=cat.set_of(item_id), **genre_context(),
+                               **file_under_context(cat, current))
 
     @app.post("/item/<int:item_id>/delete")
     def delete(item_id):
         cat = catalog()
         current = cat.get(item_id)
+        holder = cat.set_of(item_id)
         if current and cat.remove(item_id):
             flash(f"Deleted “{current['title']}”.", "ok")
+        if holder:
+            return redirect(url_for("item", item_id=holder["set"]["id"]) + "#contents")
         return redirect(url_for("index"))
 
     @app.post("/import")

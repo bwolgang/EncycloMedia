@@ -63,6 +63,10 @@ YEAR_LABEL = {"book": "First published", "music": "Original release",
 # Details about your physical copy, the same for every media type. Stored in the
 # JSON `extra` column alongside the type-specific fields, and included in search.
 COPY_FIELDS = ("edition", "location", "origin", "condition")
+# Suggested kinds of part for a set (any other wording is fine too).
+PART_KINDS = ("CD", "Vinyl", "Cassette", "DVD", "Blu-ray", "4K Blu-ray", "Game disc", "Cartridge",
+              "Book", "Booklet", "Photo", "Poster", "Print", "Insert", "Download code", "Other")
+
 COPY_LABELS = {"edition": "Edition", "location": "Location", "origin": "Origin",
                "condition": "Condition notes"}
 
@@ -170,6 +174,21 @@ CREATE TABLE IF NOT EXISTS collection_items (
     PRIMARY KEY (collection_id, item_id)
 );
 CREATE INDEX IF NOT EXISTS collection_items_by_item ON collection_items(item_id);
+-- Sets: one physical thing holding several parts, like a deluxe edition (CD, DVD, book,
+-- photos, poster) or a box set of films. Each part is a simple line, or links to a full
+-- catalog entry of its own (item_id) when it's a work worth describing, like each film.
+-- A linked entry belongs to exactly one set, and is shown inside that set's card.
+CREATE TABLE IF NOT EXISTS item_parts (
+    id        INTEGER PRIMARY KEY,
+    set_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    position  INTEGER NOT NULL,
+    kind      TEXT NOT NULL,          -- CD, DVD, Book, Photo, Poster...
+    label     TEXT,                   -- "Live performance", "Disc 7: Bonus features"
+    condition TEXT,
+    missing   INTEGER NOT NULL DEFAULT 0,
+    item_id   INTEGER UNIQUE REFERENCES items(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS item_parts_by_set ON item_parts(set_id, position);
 """
 
 FTS_SCHEMA = """
@@ -499,12 +518,18 @@ class Catalog:
         return True
 
     def remove(self, item_id) -> bool:
+        """Delete an item. Deleting a set also deletes the entries linked as its parts."""
         current = self.get(item_id)
+        inside = [self.get(r[0]) for r in self.conn.execute(
+            "SELECT item_id FROM item_parts WHERE set_id = ? AND item_id IS NOT NULL", (item_id,))]
+        for part in inside:
+            self.conn.execute("DELETE FROM items WHERE id = ?", (part["id"],))
         cur = self.conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
         self._prune_genres()
         self.conn.commit()
-        if current:
-            self._discard_cover(current["extra"].get("cover_url"))
+        for gone in [current, *inside]:
+            if gone:
+                self._discard_cover(gone["extra"].get("cover_url"))
         return cur.rowcount > 0
 
     # ------------------------------------------------------------------ cover images
@@ -942,7 +967,7 @@ class Catalog:
     def find_duplicates(self, media_type, title, creator=None, extra=None, format=None,
                         exclude_id=None) -> list[dict]:
         """Items already in the catalog that this one would duplicate (see duplicates.py)."""
-        return DuplicateIndex(self.list(media_type)).match(
+        return DuplicateIndex(self.list(media_type, include_parts=False)).match(
             media_type, title, creator, extra, format=format, exclude_id=exclude_id)
 
     def import_csv(self, source, ids_out: list | None = None, skip_duplicates=False,
@@ -955,10 +980,15 @@ class Catalog:
 
         Header must include media_type and title. Other columns may be any core
         field or any type-specific field for that row's type (e.g. isbn, platform).
+        Sets: a `contents` column lists a set's simple parts ("CD | DVD: Live performance |
+        Poster"); a row with `part_of` (the set's title) becomes a part of that set, with
+        `part_kind` (or else its format) as the kind of part.
         """
         f = open(source, newline="", encoding="utf-8") if isinstance(source, (str, Path)) else source
         count = 0
-        index = DuplicateIndex(self.list()) if skip_duplicates else None
+        index = DuplicateIndex(self.list(include_parts=False)) if skip_duplicates else None
+        imported_titles: dict[str, int] = {}   # sort_name(title) -> id, for part_of in this file
+        part_rows = []
         try:
             for raw in csv.DictReader(f):
                 row = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k}
@@ -967,14 +997,36 @@ class Catalog:
                     continue
                 core = {k: v for k, v in row.items() if k in CORE_FIELDS}
                 extra = {k: v for k, v in row.items() if k in EXTRA_FIELDS[media_type] or k in COPY_FIELDS}
+                if row.get("part_of"):
+                    part_rows.append((media_type, title, core, extra, row))
+                    continue
                 if index is not None and index.match(media_type, title, core.get("creator"), extra,
                                                      format=core.get("format")):
                     if skipped_out is not None:
                         skipped_out.append(title)
                     continue
                 item_id = self.add(media_type, title, extra=extra, **core)
+                for part in self.parse_contents(row.get("contents")):
+                    self.add_part(item_id, **part)
+                imported_titles.setdefault(sort_name(title), item_id)
                 if index is not None:
                     index.add(self.get(item_id))
+                if ids_out is not None:
+                    ids_out.append(item_id)
+                count += 1
+            # Parts last, so a set can come before or after its parts in the file.
+            for media_type, title, core, extra, row in part_rows:
+                set_id = imported_titles.get(sort_name(row["part_of"])) or next(
+                    (it["id"] for it in self.list(include_parts=False)
+                     if sort_name(it["title"]) == sort_name(row["part_of"])), None)
+                if set_id and skip_duplicates and any(
+                        p["item"] and sort_name(p["item"]["title"]) == sort_name(title) for p in self.parts(set_id)):
+                    if skipped_out is not None:
+                        skipped_out.append(title)
+                    continue
+                item_id = self.add(media_type, title, extra=extra, **core)
+                if set_id and not self.set_of(set_id):
+                    self.add_part(set_id, row.get("part_kind") or core.get("format") or "Other", item_id=item_id)
                 if ids_out is not None:
                     ids_out.append(item_id)
                 count += 1
@@ -985,17 +1037,26 @@ class Catalog:
 
     def export_csv(self, media_type=None) -> str:
         """The catalog (or one media type) as CSV text; copy and type-specific fields
-        become their own columns."""
+        become their own columns. Sets keep their parts: `contents` holds a set's simple
+        parts, and each linked part has `part_of` (the set's title) and `part_kind`."""
         types = [media_type] if media_type else MEDIA_TYPES
         extra_cols = [f for f in dict.fromkeys(f for t in types for f in EXTRA_FIELDS[t]) if f not in COPY_FIELDS]
         if not media_type:
             extra_cols = sorted(extra_cols)
         out = io.StringIO()
-        w = csv.DictWriter(out, fieldnames=["media_type", *CORE_FIELDS, *COPY_FIELDS, *extra_cols],
+        w = csv.DictWriter(out, fieldnames=["media_type", *CORE_FIELDS, *COPY_FIELDS, *extra_cols,
+                                            "contents", "part_of", "part_kind"],
                            extrasaction="ignore")
         w.writeheader()
+        in_set = {r["item_id"]: r for r in self.conn.execute(
+            "SELECT p.item_id, p.kind, i.title FROM item_parts p JOIN items i ON i.id = p.set_id "
+            "WHERE p.item_id IS NOT NULL")}
         for item in self.list(media_type):
-            w.writerow({**{k: item.get(k) for k in ("media_type", *CORE_FIELDS)}, **item["extra"]})
+            row = {**{k: item.get(k) for k in ("media_type", *CORE_FIELDS)}, **item["extra"]}
+            row["contents"] = self.contents_text(self.parts(item["id"]))
+            if item["id"] in in_set:
+                row["part_of"], row["part_kind"] = in_set[item["id"]]["title"], in_set[item["id"]]["kind"]
+            w.writerow(row)
         return out.getvalue()
 
     # ------------------------------------------------------------------ read
@@ -1015,11 +1076,14 @@ class Catalog:
     }
 
     def list(self, media_type=None, genre=None, location=None, origin=None, sort=None,
-             genre_match="any") -> list[dict]:
+             genre_match="any", include_parts=True) -> list[dict]:
         """Items matching the filters. `sort` is one of SORTS; by default everything is
-        grouped by media type, and a single type is sorted by title."""
+        grouped by media type, and a single type is sorted by title. include_parts=False
+        leaves out entries that are parts of a set (they're shown inside the set)."""
         clauses, args = self._filters(media_type, genre, location=location, origin=origin,
                                       genre_match=genre_match)
+        if not include_parts:
+            clauses.append("id NOT IN (SELECT item_id FROM item_parts WHERE item_id IS NOT NULL)")
         sql = "SELECT * FROM items" + (f" WHERE {' AND '.join(clauses)}" if clauses else "")
         order = self.SORTS.get(sort) or self.SORTS["title" if media_type else "type"]
         items = [self.to_dict(r) for r in self.conn.execute(f"{sql} ORDER BY {order}", args)]
@@ -1072,6 +1136,9 @@ class Catalog:
         """Record that an item has been lent out. Raises ValueError if it's already out."""
         if self.get(item_id) is None:
             raise ValueError(f"No item with id {item_id}")
+        holder = self.set_of(item_id)
+        if holder:
+            raise ValueError(f"It's part of “{holder['set']['title']}”. Lend the whole set from its page.")
         borrower = " ".join(str(borrower or "").split())
         if not borrower:
             raise ValueError("Enter who is borrowing it.")
@@ -1283,6 +1350,200 @@ class Catalog:
                                  "WHERE ci.item_id = ?", (item_id,))
         return sorted((self._collection_dict(r) for r in rows), key=lambda c: sort_name(c["name"]))
 
+    # ------------------------------------------------------------------ sets (parts)
+    def _part_dict(self, row, n=None) -> dict:
+        part = dict(row)
+        part["missing"] = bool(part["missing"])
+        part["n"] = n
+        part["item"] = self.get(part["item_id"]) if part["item_id"] else None
+        part["name"] = (part["item"]["title"] if part["item"] else None) or part["label"] or part["kind"]
+        return part
+
+    def parts(self, set_id) -> list[dict]:
+        """A set's parts in order. Each: id, n (1, 2, 3...), kind, label, condition, missing,
+        item_id and item (the linked full entry, or None), and name (what to call it)."""
+        rows = self.conn.execute("SELECT * FROM item_parts WHERE set_id = ? ORDER BY position, id", (set_id,))
+        return [self._part_dict(r, n) for n, r in enumerate(rows, 1)]
+
+    def part(self, part_id) -> dict | None:
+        row = self.conn.execute("SELECT * FROM item_parts WHERE id = ?", (part_id,)).fetchone()
+        return self._part_dict(row) if row else None
+
+    def set_of(self, item_id) -> dict | None:
+        """If this entry is a part of a set: {"set": the set item, "part": its part}."""
+        row = self.conn.execute("SELECT * FROM item_parts WHERE item_id = ?", (item_id,)).fetchone()
+        if row is None:
+            return None
+        n = self.conn.execute("SELECT COUNT(*) FROM item_parts WHERE set_id = ? AND (position < ? OR "
+                              "(position = ? AND id <= ?))",
+                              (row["set_id"], row["position"], row["position"], row["id"])).fetchone()[0]
+        return {"set": self.get(row["set_id"]), "part": self._part_dict(row, n)}
+
+    def set_index(self) -> dict[int, int]:
+        """{linked entry id: its set's id} for every set."""
+        return {r[0]: r[1] for r in self.conn.execute(
+            "SELECT item_id, set_id FROM item_parts WHERE item_id IS NOT NULL")}
+
+    def set_summaries(self) -> dict[int, dict]:
+        """{set id: {"parts", "linked", "missing", "kinds", "entries"}} for browse cards.
+        kinds is like "CD, DVD, Book, 2 Photo" in the set's order; entries are the linked
+        parts ({id, title}) in order."""
+        out = {}
+        for r in self.conn.execute("SELECT p.set_id, p.kind, p.missing, p.item_id, i.title FROM item_parts p "
+                                   "LEFT JOIN items i ON i.id = p.item_id ORDER BY p.position, p.id"):
+            s = out.setdefault(r["set_id"], {"parts": 0, "linked": 0, "missing": 0, "entries": [], "_kinds": {}})
+            s["parts"] += 1
+            s["missing"] += r["missing"]
+            if r["item_id"] is not None:
+                s["linked"] += 1
+                s["entries"].append({"id": r["item_id"], "title": r["title"]})
+            s["_kinds"][r["kind"]] = s["_kinds"].get(r["kind"], 0) + 1
+        for s in out.values():
+            kinds = s.pop("_kinds")
+            s["kinds"] = ", ".join(f"{n} {k}" if n > 1 else k for k, n in kinds.items())
+        return out
+
+    def _check_linkable(self, set_id, item_id, part_id=None):
+        if item_id == set_id:
+            raise ValueError("A set can't contain itself.")
+        if self.get(item_id) is None:
+            raise ValueError(f"No item with id {item_id}")
+        if self.conn.execute("SELECT 1 FROM item_parts WHERE set_id = ?", (item_id,)).fetchone():
+            raise ValueError("That item is a set itself, and a set can't go inside another set.")
+        row = self.conn.execute("SELECT set_id, id FROM item_parts WHERE item_id = ?", (item_id,)).fetchone()
+        if row and row["id"] != part_id:
+            other = self.get(row["set_id"])
+            raise ValueError(f"“{self.get(item_id)['title']}” is already part of “{other['title']}”.")
+        if self.current_loan(item_id):
+            raise ValueError(f"“{self.get(item_id)['title']}” is on loan. Mark it returned first.")
+
+    def add_part(self, set_id, kind, label=None, condition=None, missing=False, item_id=None,
+                 count=1) -> list[int]:
+        """Add parts to the end of a set (any item becomes a set when it gets parts).
+        item_id links an existing catalog entry as the part; that entry is then shown inside
+        the set rather than on its own. count adds several numbered parts at once
+        ("DVD", count 12 -> DVD 1 ... DVD 12). Returns the new part ids."""
+        if self.get(set_id) is None:
+            raise ValueError(f"No item with id {set_id}")
+        if self.set_of(set_id):
+            raise ValueError("This item is a part of another set, so it can't hold parts itself.")
+        kind = " ".join(str(kind or "").split())
+        if not kind:
+            raise ValueError("Say what kind of part it is, e.g. CD, DVD, Book or Poster.")
+        count = max(1, min(int(count or 1), 100))
+        if item_id is not None:
+            if count != 1:
+                raise ValueError("Link one entry at a time.")
+            self._check_linkable(set_id, item_id)
+        label = _clean(label)
+        last = self.conn.execute("SELECT COALESCE(MAX(position), 0) FROM item_parts WHERE set_id = ?",
+                                 (set_id,)).fetchone()[0]
+        ids = []
+        for i in range(1, count + 1):
+            name = label if count == 1 else f"{label or kind} {i}"
+            cur = self.conn.execute(
+                "INSERT INTO item_parts (set_id, position, kind, label, condition, missing, item_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (set_id, last + i, kind, name, _clean(condition), 1 if missing else 0, item_id))
+            ids.append(cur.lastrowid)
+        self.conn.commit()
+        return ids
+
+    def update_part(self, part_id, kind=None, label=None, condition=None, missing=None) -> None:
+        """Change a part's kind, label, condition or missing flag (only those given)."""
+        part = self.part(part_id)
+        if part is None:
+            raise ValueError("No such part.")
+        kind = " ".join(str(part["kind"] if kind is None else kind).split())
+        if not kind:
+            raise ValueError("Say what kind of part it is, e.g. CD, DVD, Book or Poster.")
+        self.conn.execute(
+            "UPDATE item_parts SET kind = ?, label = ?, condition = ?, missing = ? WHERE id = ?",
+            (kind, part["label"] if label is None else _clean(label),
+             part["condition"] if condition is None else _clean(condition),
+             part["missing"] if missing is None else (1 if missing else 0), part_id))
+        self.conn.commit()
+
+    def remove_part(self, part_id) -> dict | None:
+        """Take a part out of its set. A linked entry stays in your catalog, on its own again.
+        Returns the removed part."""
+        part = self.part(part_id)
+        if part:
+            self.conn.execute("DELETE FROM item_parts WHERE id = ?", (part_id,))
+            self.conn.commit()
+        return part
+
+    def link_part(self, part_id, item_id) -> None:
+        """Link an existing catalog entry to a part (or unlink with None)."""
+        part = self.part(part_id)
+        if part is None:
+            raise ValueError("No such part.")
+        if item_id is not None:
+            self._check_linkable(part["set_id"], item_id, part_id)
+        self.conn.execute("UPDATE item_parts SET item_id = ? WHERE id = ?", (item_id, part_id))
+        self.conn.commit()
+
+    def make_part_entry(self, part_id, media_type, title=None) -> int:
+        """Create a full catalog entry for a part (e.g. a film in a box set) and link it.
+        It starts with the part's label as its title and its kind as its format; fill in
+        the rest (runtime, cast...) by editing it or with auto-fill. Returns its id."""
+        part = self.part(part_id)
+        if part is None:
+            raise ValueError("No such part.")
+        if part["item_id"]:
+            return part["item_id"]
+        item_id = self.add(media_type, title or part["label"] or part["kind"], format=part["kind"])
+        self.conn.execute("UPDATE item_parts SET item_id = ? WHERE id = ?", (item_id, part_id))
+        self.conn.commit()
+        return item_id
+
+    def move_part(self, part_id, direction) -> bool:
+        """Move a part one place up (-1) or down (+1) in its set."""
+        part = self.part(part_id)
+        if part is None:
+            return False
+        siblings = self.parts(part["set_id"])
+        i = next(n for n, p in enumerate(siblings) if p["id"] == part_id)
+        j = i + (1 if direction > 0 else -1)
+        if not 0 <= j < len(siblings):
+            return False
+        order = [p["id"] for p in siblings]
+        order[i], order[j] = order[j], order[i]
+        self.conn.executemany("UPDATE item_parts SET position = ? WHERE id = ?",
+                              [(n, pid) for n, pid in enumerate(order, 1)])
+        self.conn.commit()
+        return True
+
+    @staticmethod
+    def contents_text(parts) -> str:
+        """A set's simple (unlinked) parts as one line, for CSV:
+        "CD | DVD: Live performance | Photo {condition: Faded} [missing]"."""
+        out = []
+        for p in parts:
+            if p["item_id"]:
+                continue
+            text = p["kind"] + (f": {p['label']}" if p["label"] else "")
+            if p["condition"]:
+                text += f" {{condition: {p['condition']}}}"
+            if p["missing"]:
+                text += " [missing]"
+            out.append(text)
+        return " | ".join(out)
+
+    _PART_TEXT = re.compile(r"^(?P<kind>[^:{\[]+?)\s*(?::\s*(?P<label>[^{\[]*?))?\s*"
+                            r"(?:\{condition:\s*(?P<condition>[^}]*)\})?\s*(?P<missing>\[missing\])?\s*$", re.I)
+
+    @classmethod
+    def parse_contents(cls, text) -> list[dict]:
+        """The reverse of contents_text: [{kind, label, condition, missing}]."""
+        parts = []
+        for piece in str(text or "").split("|"):
+            m = cls._PART_TEXT.match(piece.strip())
+            if piece.strip() and m:
+                parts.append({"kind": m["kind"].strip(), "label": (m["label"] or "").strip() or None,
+                              "condition": (m["condition"] or "").strip() or None, "missing": bool(m["missing"])})
+        return parts
+
     # ------------------------------------------------------------------ filing creators
     def _sort_overrides(self) -> dict[str, str]:
         return {r["key"]: r["sort_as"] for r in self.conn.execute("SELECT key, sort_as FROM sort_names")}
@@ -1373,7 +1634,10 @@ class Catalog:
         return sorted(out, key=lambda v: (-v["count"], v["name"].casefold()))
 
     def counts(self) -> dict:
-        return {r[0]: r[1] for r in self.conn.execute("SELECT media_type, COUNT(*) FROM items GROUP BY media_type")}
+        """Items per media type, counting a set once (its linked parts are inside it)."""
+        return {r[0]: r[1] for r in self.conn.execute(
+            "SELECT media_type, COUNT(*) FROM items WHERE id NOT IN "
+            "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL) GROUP BY media_type")}
 
     # ------------------------------------------------------------------ search
     def _keyword_scores(self, query, filters: dict, limit) -> dict[int, float]:

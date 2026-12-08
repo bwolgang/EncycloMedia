@@ -19,6 +19,7 @@ Command line interface.   python -m encyclomedia <command> ...
   genre-define   add a genre to a tree, or set its description, parents or overarching flag
   lend     record lending an item; return records it coming back; loans lists what's out
   collections / collect   list collections; add items to one
+  parts / add-part / remove-part   a set's contents (box sets, deluxe editions)
   reindex  build embeddings for semantic search
   serve    start the web interface
 """
@@ -204,6 +205,22 @@ def main(argv=None):
     co.add_argument("ids", type=int, nargs="*", help="item ids, in ranking order")
     co.add_argument("--description", help="set the collection's description")
     co.add_argument("--tags", help='set its tags, comma separated, e.g. "favourites, all-time"')
+
+    pt = sub.add_parser("parts", help="show what's in a set (box set, deluxe edition)")
+    pt.add_argument("id", type=int, help="the set's item id")
+
+    ap = sub.add_parser("add-part", help="add a part to a set, e.g. a DVD, booklet or poster")
+    ap.add_argument("id", type=int, help="the set's item id")
+    ap.add_argument("kind", help="CD, DVD, Book, Photo, Poster...")
+    ap.add_argument("--label", help='e.g. "Live performance"')
+    ap.add_argument("--condition")
+    ap.add_argument("--missing", action="store_true", help="the part isn't there any more")
+    ap.add_argument("--count", type=int, default=1, help="add several numbered parts, e.g. 12 discs")
+    ap.add_argument("--link", type=int, metavar="ITEM_ID", help="link an entry already in the catalog")
+    ap.add_argument("--entry", choices=MEDIA_TYPES, help="give the part its own full entry of this type")
+
+    rp = sub.add_parser("remove-part", help="take a part out of its set (a linked entry stays in the catalog)")
+    rp.add_argument("part_id", type=int)
 
     sv = sub.add_parser("serve", help="start the web interface")
     sv.add_argument("--host", default="127.0.0.1")
@@ -447,6 +464,40 @@ def main(argv=None):
                                       ", ".join(col["tags"]) if args.tags is None else args.tags)
             added = sum(cat.add_to_collection(cid, i) for i in args.ids)
             print(f"Added {added} item{'s' if added != 1 else ''} to {cat.get_collection(cid)['name']}.")
+
+        elif args.cmd == "parts":
+            item = cat.get(args.id) or sys.exit("No item with that id.")
+            holder = cat.set_of(args.id)
+            if holder:
+                print(f"“{item['title']}” is part {holder['part']['n']} of “{holder['set']['title']}” "
+                      f"(set #{holder['set']['id']}).")
+                return
+            parts = cat.parts(args.id)
+            print(item["title"])
+            for p in parts:
+                line = f"  {p['n']:>2}. [{p['kind']}]" + (f" {p['name']}" if p["name"] != p["kind"] else "")
+                if p["item"]:
+                    line += f"  (entry #{p['item']['id']})"
+                if p["condition"]:
+                    line += f"  - {p['condition']}"
+                if p["missing"]:
+                    line += "  MISSING"
+                print(line + f"   [part {p['id']}]")
+            if not parts:
+                print("  No parts. Add some with add-part.")
+
+        elif args.cmd == "add-part":
+            ids = cat.add_part(args.id, args.kind, args.label, args.condition, missing=args.missing,
+                               item_id=args.link, count=args.count)
+            if args.entry and len(ids) == 1 and not args.link:
+                new_id = cat.make_part_entry(ids[0], args.entry)
+                print(f"Added part with its own entry #{new_id}. Fill it in with: edit {new_id} ...")
+            else:
+                print(f"Added {len(ids)} part{'s' if len(ids) != 1 else ''}.")
+
+        elif args.cmd == "remove-part":
+            part = cat.remove_part(args.part_id) or sys.exit("No part with that id.")
+            print(f"Took “{part['name']}” out of the set." + (" Its entry is still in the catalog." if part["item"] else ""))
 
         elif args.cmd == "reindex":
             print(f"Embedded {cat.reindex(force=args.force)} items with {embedder.model_name}.")

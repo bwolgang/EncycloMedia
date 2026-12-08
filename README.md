@@ -86,6 +86,39 @@ Your own lists of items from across your catalog, such as "Ben's Top Tens". The 
   `collections` lists your collections, and `collections --name "Ben's Top Tens"` shows one ranked, with its tags
   and genres. `collect "Ben's Top Tens" --description "..." --tags "favourites, all-time"` sets the description and tags.
 
+### Sets: box sets and deluxe editions
+Some things you own are one physical object holding several parts. A deluxe edition might hold a CD, a live
+DVD, a lyric book, photos and a poster; a box set might hold twelve DVDs. Catalog these as a **set**: one
+entry for the whole thing, with a **Contents** list.
+
+- **Make a set** from any item's details page: **+ Add parts**. Give the set the media type of its main
+  part. The Fiona Apple deluxe edition is music; Star Wars: The Complete Saga is a movie.
+- **Each part** has a kind (CD, DVD, Book, Photo, Poster… or your own word), an optional label and
+  condition, and a **Missing** box. **How many** adds several numbered parts at once (12 → "DVD 1" …
+  "DVD 12"). Use ↑ ↓ to reorder parts, **Edit** to change one, and ✕ to remove one.
+- **Parts with their own entry:** a part that's a work in its own right, like each film in a box set, can have
+  a full catalog entry with runtime, cast, synopsis and auto-fill. Choose **Give it a full … entry** when
+  adding the part, or **Create entry** in the part's Edit panel. You can also link an entry that's already in
+  your catalog.
+- **Linked entries live inside their set.**
+  - They don't get their own card on browse pages, and the tab counts count the set once.
+  - The set's card lists them under **Includes:**. A search or genre filter that matches one shows the set,
+    with that entry highlighted ("empire" finds The Complete Saga).
+  - They still count on the Genres page and in credits.
+  - An entry's own page says which set it's in. Saving its edit form takes you back to the set.
+- **The set is the physical copy.** Location, origin, edition, condition and lending are recorded on the set,
+  and its parts are lent with it.
+  - A standalone copy of a film that's also in a box set isn't treated as a duplicate.
+  - ✕ on a linked part takes it out of the set; its entry stays in your catalog on its own.
+  - Deleting a set deletes the entries still linked inside it (the confirmation lists them).
+- **CSV:** a set's simple parts go in a `contents` column, e.g.
+  `CD | DVD: Live performance | Book: Lyrics and drawings {condition: Corner bent} | Photo [missing]`.
+  A row with `part_of` (the set's title) and `part_kind` (e.g. DVD) is linked into that set on import. The
+  set's row can come before or after its parts. Export writes these columns, so sets survive a round trip.
+- **Command line:** `parts ID` lists a set's contents. `add-part ID DVD --label "Live performance"` adds a
+  part; add `--count 12` for several, `--entry movie` to give it its own entry, or `--link ITEM_ID` to link an
+  existing entry. `remove-part PART_ID` takes a part out.
+
 ### Circulation (lending)
 Each details page has a **Circulation** section showing whether the item is **Available** or **On loan**.
 - **Lend it out:** enter the borrower (names you've lent to before are suggested), the date (today by default),
@@ -321,6 +354,9 @@ python -m encyclomedia genre-define music "Nu jazz" --parents "Jazz, Electronic"
 python -m encyclomedia genre-define music "Lo-fi" --top       # make it an overarching genre
 python -m encyclomedia genre-rename "Drama" "Plays" --type book   # only books
 python -m encyclomedia show 3
+python -m encyclomedia add-part 12 DVD --label "Bonus features" --count 6   # parts of set #12
+python -m encyclomedia add-part 12 DVD --label "A New Hope" --entry movie   # a part with its own entry
+python -m encyclomedia parts 12
 python -m encyclomedia edit 3 --format vinyl --field label="Apple Records"
 python -m encyclomedia remove 3
 python -m encyclomedia import collection.csv                 # add --no-autofill to skip ISBN lookups

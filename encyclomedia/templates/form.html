@@ -63,6 +63,9 @@
 <div class="layout">
 <div class="panel">
   {% if item.id %}<h1>Edit details</h1>
+  {% if holder %}<p class="muted" style="margin:-8px 0 14px;font-size:14px">Part {{ holder.part.n }} of
+    <a href="{{ url_for('item', item_id=holder.set.id) }}#part-{{ holder.part.id }}">{{ holder.set.title }}</a>.
+    Saving takes you back to the set. Where it's stored and who has it are recorded on the set.</p>{% endif %}
   {% elif item.copy_of %}<h1>Add another copy</h1>
   <p class="muted" style="margin:-8px 0 14px;font-size:14px">Copied from “{{ item.copy_of }}”. Fill in what's different about this copy (edition, location, condition, format…), then save.</p>
   {% else %}<h1>Add item</h1>{% endif %}

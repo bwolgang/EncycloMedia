@@ -2017,3 +2017,169 @@ def test_auto_uncategorized_genres_are_refiled_but_yours_stay_put(tmp_path):
     again.define_genre("music", "Zydeco", parents="")   # you say: leave Zydeco uncategorized
     again.genre_tree("music")
     assert again.genre_info("music", "Zydeco")["parents"] == []
+
+
+# --------------------------------------------------------------------------- sets (box sets, deluxe editions)
+def _idler_wheel(c):
+    set_id = c.add("music", "The Idler Wheel...", creator="Fiona Apple", year=2012, format="CD + DVD",
+                   extra={"edition": "Deluxe Edition", "location": "Shelf C"})
+    c.add_part(set_id, "CD")
+    c.add_part(set_id, "DVD", "Live performance")
+    c.add_part(set_id, "Book", "Lyrics and drawings, 40 pages", condition="Corner bent")
+    c.add_part(set_id, "Photo", count=2)
+    c.add_part(set_id, "Poster", "Fold-out poster")
+    return set_id
+
+
+def _star_wars(c):
+    box = c.add("movie", "Star Wars: The Complete Saga", format="DVD box set", extra={"location": "Shelf B"})
+    films = []
+    for n, (title, year) in enumerate([("The Phantom Menace", 1999), ("Attack of the Clones", 2002),
+                                       ("Revenge of the Sith", 2005), ("A New Hope", 1977),
+                                       ("The Empire Strikes Back", 1980), ("Return of the Jedi", 1983)], 1):
+        part = c.add_part(box, "DVD", title)[0]
+        film = c.make_part_entry(part, "movie")
+        c.update(film, year=year, creator="George Lucas" if n != 5 else "Irvin Kershner",
+                 genre="Science fiction, Space opera", extra={"runtime": "124 min", "cast": "Mark Hamill"})
+        films.append(film)
+    c.add_part(box, "DVD", "Bonus features", count=6)
+    return box, films
+
+
+def test_deluxe_edition_contents(tmp_path):
+    c = Catalog(tmp_path / "s.db")
+    set_id = _idler_wheel(c)
+    parts = c.parts(set_id)
+    assert [p["n"] for p in parts] == [1, 2, 3, 4, 5, 6]
+    assert [p["name"] for p in parts] == ["CD", "Live performance", "Lyrics and drawings, 40 pages",
+                                          "Photo 1", "Photo 2", "Fold-out poster"]
+    c.update_part(parts[4]["id"], missing=True)
+    summary = c.set_summaries()[set_id]
+    assert summary == {"parts": 6, "linked": 0, "missing": 1, "entries": [],
+                       "kinds": "CD, DVD, Book, 2 Photo, Poster"}
+    text = c.contents_text(c.parts(set_id))
+    assert text == ("CD | DVD: Live performance | Book: Lyrics and drawings, 40 pages {condition: Corner bent} | "
+                    "Photo: Photo 1 | Photo: Photo 2 [missing] | Poster: Fold-out poster")
+    assert c.parse_contents(text)[2] == {"kind": "Book", "label": "Lyrics and drawings, 40 pages",
+                                         "condition": "Corner bent", "missing": False}
+    assert c.parse_contents(text)[4]["missing"] is True
+    # Reorder, and give the DVD its own movie entry later.
+    assert c.move_part(parts[1]["id"], -1) and c.parts(set_id)[0]["kind"] == "DVD"
+    dvd = c.make_part_entry(parts[1]["id"], "movie")
+    assert c.get(dvd)["title"] == "Live performance" and c.get(dvd)["format"] == "DVD"
+    assert c.set_of(dvd)["set"]["id"] == set_id and c.set_of(dvd)["part"]["n"] == 1
+
+
+def test_box_set_films_live_inside_the_set(tmp_path):
+    c = Catalog(tmp_path / "s.db")
+    box, films = _star_wars(c)
+    assert len(c.parts(box)) == 12 and c.parts(box)[11]["name"] == "Bonus features 6"
+    # The films are full entries (search, genres, credits) but aren't listed on their own.
+    assert c.counts() == {"movie": 1}
+    assert [i["title"] for i in c.list("movie", include_parts=False)] == ["Star Wars: The Complete Saga"]
+    assert len(c.list("movie")) == 7
+    assert c.search("empire strikes")[0]["id"] == films[4]
+    assert c.genres("movie")[0] == {"name": "Science fiction", "count": 6}
+    # A standalone copy of a film in the set isn't a duplicate of it.
+    assert c.find_duplicates("movie", "A New Hope", "George Lucas") == []
+    # Lending goes through the set.
+    with pytest.raises(ValueError, match="Lend the whole set"):
+        c.lend(films[0], "Conor")
+    c.lend(box, "Conor")
+    # Parts can't be shuffled into impossible shapes.
+    other = c.add("movie", "Alien")
+    with pytest.raises(ValueError, match="already part of"):
+        c.add_part(other, "DVD", item_id=films[0])
+    with pytest.raises(ValueError, match="set itself"):
+        c.add_part(other, "DVD", item_id=box)
+    with pytest.raises(ValueError, match="part of another set"):
+        c.add_part(films[0], "Booklet")
+    with pytest.raises(ValueError, match="contain itself"):
+        c.add_part(box, "DVD", item_id=box)
+    # Taking a film out keeps its entry; deleting the set deletes the films still in it.
+    first = c.parts(box)[0]
+    c.remove_part(first["id"])
+    assert c.get(films[0]) and c.set_of(films[0]) is None
+    c.remove(box)
+    assert c.get(films[0]) is not None and all(c.get(f) is None for f in films[1:])
+
+
+def test_link_existing_entry_into_a_set(tmp_path):
+    c = Catalog(tmp_path / "s.db")
+    set_id = _idler_wheel(c)
+    concert = c.add("movie", "Fiona Apple: Live", format="DVD", extra={"runtime": "50 min"})
+    dvd = c.parts(set_id)[1]
+    c.link_part(dvd["id"], concert)
+    assert c.part(dvd["id"])["name"] == "Fiona Apple: Live" and c.counts() == {"music": 1}
+    c.link_part(dvd["id"], None)
+    assert c.set_of(concert) is None and c.counts() == {"music": 1, "movie": 1}
+
+
+def test_csv_round_trip_keeps_sets(tmp_path):
+    c = Catalog(tmp_path / "a.db")
+    _idler_wheel(c)
+    _star_wars(c)
+    text = c.export_csv()
+    assert "Star Wars: The Complete Saga,DVD" in text.replace('"', "")
+    copy = Catalog(tmp_path / "b.db")
+    assert copy.import_csv(io.StringIO(text), skip_duplicates=True) == 8
+    box = copy.list("movie", include_parts=False)[0]
+    parts = copy.parts(box["id"])
+    assert len(parts) == 12 and sum(1 for p in parts if p["item"]) == 6
+    assert {p["item"]["title"] for p in parts if p["item"]} >= {"A New Hope", "Return of the Jedi"}
+    idler = copy.list("music")[0]
+    assert copy.contents_text(copy.parts(idler["id"])) == c.contents_text(c.parts(c.list("music")[0]["id"]))
+    # Importing the same file again adds nothing.
+    assert copy.import_csv(io.StringIO(text), skip_duplicates=True) == 0
+
+
+def test_web_sets(tmp_path):
+    db = tmp_path / "w.db"
+    c = Catalog(db)
+    set_id = _idler_wheel(c)
+    box, films = _star_wars(c)
+    c.conn.close()
+    app = create_app(db)
+    app.testing = True
+    client = app.test_client()
+    # Browse: one card for the box set, listing the films inside it.
+    page = client.get("/movies").get_data(as_text=True)
+    assert "Star Wars: The Complete Saga" in page and "12 parts: 12 DVD" in page
+    assert "Includes:" in page and 'class="hit"' not in page
+    assert page.count('class="card"') == 1
+    # Searching for a film shows the set, with the film highlighted.
+    page = client.get("/movies?q=empire").get_data(as_text=True)
+    assert page.count('class="card"') == 1 and 'class="hit"' in page and "The Empire Strikes Back" in page
+    page = client.get("/movies?genre=Space+opera").get_data(as_text=True)
+    assert page.count('class="card"') == 1
+    # The set's page lists its contents; a film's page points back to the set.
+    page = client.get(f"/item/{set_id}").get_data(as_text=True)
+    assert "Contents" in page and "Lyrics and drawings, 40 pages" in page and "Fold-out poster" in page
+    page = client.get(f"/item/{films[3]}").get_data(as_text=True)
+    assert "Part 4 of" in page and "Lend the whole set" not in page and "Lend or return the whole set" in page
+    assert 'action="/item/%d/lend"' % films[3] not in page
+    # Add a part with its own book entry: opens that entry's edit form; saving returns to the set.
+    resp = client.post(f"/item/{set_id}/parts", data={"kind": "Booklet", "label": "Liner notes", "entry_type": "book"})
+    new_id = int(resp.headers["Location"].split("/")[2])
+    assert resp.headers["Location"] == f"/item/{new_id}/edit"
+    assert "Part 7 of" in client.get(f"/item/{new_id}/edit").get_data(as_text=True)
+    resp = client.post(f"/item/{new_id}/edit", data={"media_type": "book", "title": "Liner notes", "creator": "Fiona Apple"})
+    assert resp.headers["Location"].startswith(f"/item/{set_id}#part-")
+    # Several numbered parts, edit one, link an existing entry, remove one.
+    client.post(f"/item/{set_id}/parts", data={"kind": "Sticker", "count": "2"})
+    sticker = Catalog(db).parts(set_id)[-1]
+    client.post(f"/parts/{sticker['id']}/edit", data={"kind": "Sticker", "label": "Sticker 2", "missing": "1"})
+    assert Catalog(db).part(sticker["id"])["missing"] is True
+    other = Catalog(db).add("movie", "Concert film", format="DVD")
+    dvd = Catalog(db).parts(set_id)[1]
+    client.post(f"/parts/{dvd['id']}/link", data={"link": f"Concert film — DVD #{other}"})
+    assert Catalog(db).set_of(other)["set"]["id"] == set_id
+    client.post(f"/parts/{dvd['id']}/move", data={"dir": "up"})
+    assert Catalog(db).parts(set_id)[0]["id"] == dvd["id"]
+    client.post(f"/parts/{sticker['id']}/remove")
+    assert Catalog(db).part(sticker["id"]) is None
+    # Errors come back as messages.
+    client.post(f"/item/{films[0]}/parts", data={"kind": "DVD"})
+    assert "part of another set" in client.get(f"/item/{films[0]}").get_data(as_text=True)
+    # Deleting the box set says what goes with it.
+    assert "6 linked part entries" in client.get(f"/item/{box}").get_data(as_text=True)
