@@ -19,7 +19,10 @@ Windows
   Tip: right-click EncycloMedia.exe and choose "Send to > Desktop (create shortcut)".
   Keep the .exe inside its folder; it needs the files next to it.
 
-Mac (Apple Silicon: M1 or newer)
+Mac
+  There are two Mac versions. Use the one that matches your Mac: click the Apple
+  menu > About This Mac. If "Chip" says Apple M1, M2, M3 or newer, use the
+  macOS-AppleSilicon zip. If it says "Processor" with Intel, use macOS-Intel.
   1. Double-click the zip file to unzip it.
   2. Drag EncycloMedia.app into your Applications folder.
   3. The first time, right-click (or Control-click) EncycloMedia and choose

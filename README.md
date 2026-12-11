@@ -24,13 +24,13 @@ on Windows and the Mac app on a Mac:
 | On | Run | Result |
 |---|---|---|
 | Windows | double-click `packaging\build_windows.bat` | `dist\EncycloMedia-<version>-Windows.zip` |
-| Mac or Linux | `sh packaging/build_mac_linux.sh` | `dist/EncycloMedia-<version>-macOS.zip` (or `-Linux`) |
+| Mac or Linux | `sh packaging/build_mac_linux.sh` | `dist/EncycloMedia-<version>-macOS-AppleSilicon.zip`, `-macOS-Intel.zip` or `-Linux.zip`, for the computer it runs on |
 
 The build scripts make their own virtual environment (`.build-venv`) with Flask, Pillow and PyInstaller, so
 they leave your PyCharm environment alone.
 
-**Or let GitHub build all three.** `.github/workflows/build.yml` runs the tests and builds the Windows, Mac and
-Linux apps on GitHub's computers on every push to `main`. The zips appear under **Actions → Build apps →
+**Or let GitHub build them all.** `.github/workflows/build.yml` runs the tests and builds the Windows, Mac
+(Apple Silicon and Intel) and Linux apps on GitHub's computers on every push to `main`. The zips appear under **Actions → Build apps →
 (the run) → Artifacts**. To publish a version as a download link to send people:
 
 ```bash
@@ -38,7 +38,7 @@ git tag v2.1.0
 git push origin v2.1.0
 ```
 
-That creates a **GitHub Release** with all three zips attached.
+That creates a **GitHub Release** with all four zips attached.
 
 **Notes:**
 - The app includes keyword search but not semantic search. Semantic search needs PyTorch, which would make the
@@ -46,7 +46,11 @@ That creates a **GitHub Release** with all three zips attached.
 - The app isn't code-signed, so the first launch shows a warning: Windows SmartScreen ("More info → Run
   anyway") or macOS ("right-click → Open"). START HERE.txt walks people through it. Removing the warning
   needs a paid certificate (Windows) or an Apple Developer account (Mac).
-- The Mac build from GitHub is for Apple Silicon Macs (M1 and newer).
+- **Two Mac builds.** GitHub builds `macOS-AppleSilicon` (M1 and newer) and `macOS-Intel`. Each runs only on its
+  own kind of Mac, so send people the one that matches theirs (START HERE.txt shows how to tell). A single
+  "universal" app isn't practical, because Pillow ships separate Intel and Apple Silicon versions. GitHub's
+  Intel Mac machine (`macos-15-intel`) is its last, available until about August 2027. After that, an Intel
+  build needs an Intel Mac to run `packaging/build_mac_linux.sh`.
 - While it runs, the app listens only on `127.0.0.1:8765`, so nobody else on the network can reach it. Opening
   it a second time just reopens the browser. The page header has a **Quit** button.
 - Python users can also `pip install` it: `pip install .` from this folder gives the commands `encyclomedia`

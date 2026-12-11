@@ -1,4 +1,4 @@
-# Builds the double-click app for Windows, Mac and Linux on GitHub's computers.
+# Builds the double-click app for Windows, Mac (Apple Silicon and Intel) and Linux on GitHub's computers.
 #
 #   * Every push to main: runs the tests, then builds. The zips appear under the
 #     run's "Artifacts" on the repository's Actions tab.
@@ -21,7 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # macos-latest builds for Apple Silicon (M1 and newer); macos-15-intel for Intel Macs.
+        # macos-15-intel is GitHub's last Intel Mac machine, available until about August 2027.
+        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +38,7 @@ jobs:
         run: python packaging/build.py
       - uses: actions/upload-artifact@v4
         with:
-          name: EncycloMedia-${{ runner.os }}
+          name: EncycloMedia-${{ runner.os }}-${{ runner.arch }}
           path: dist/*.zip
           if-no-files-found: error
 

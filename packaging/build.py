@@ -4,7 +4,7 @@ Build the double-click app for the computer this runs on, and zip it for sending
     python packaging/build.py
 
 Needs:  pip install flask pillow pyinstaller
-Makes:  dist/EncycloMedia-<version>-<Windows|macOS|Linux>.zip
+Makes:  dist/EncycloMedia-<version>-<Windows|macOS-AppleSilicon|macOS-Intel|Linux>.zip
 
 PyInstaller can only build for the system it runs on: run this on Windows for the
 Windows version, on a Mac for the Mac version (or let GitHub build all three; see
@@ -22,6 +22,9 @@ sys.path.insert(0, ROOT)
 from encyclomedia import __version__  # noqa: E402
 
 SYSTEM = {"Windows": "Windows", "Darwin": "macOS"}.get(platform.system(), "Linux")
+# Mac apps are built for one kind of processor, so the zip name says which.
+KIND = (f"macOS-{'Intel' if platform.machine() == 'x86_64' else 'AppleSilicon'}"
+        if SYSTEM == "macOS" else SYSTEM)
 
 
 def main():
@@ -33,7 +36,7 @@ def main():
                    check=True)
 
     # What goes in the zip: the app, plus the instructions beside it.
-    staging = os.path.join(dist, f"EncycloMedia-{__version__}-{SYSTEM}")
+    staging = os.path.join(dist, f"EncycloMedia-{__version__}-{KIND}")
     shutil.rmtree(staging, ignore_errors=True)
     os.makedirs(staging)
     if SYSTEM == "macOS":
