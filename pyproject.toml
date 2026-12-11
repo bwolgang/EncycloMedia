@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "encyclomedia"
+dynamic = ["version"]
+description = "Catalog your books, music, movies and games, and find anything in it with ranked search."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["flask>=3.0", "pillow>=10.0"]
+
+[project.optional-dependencies]
+# Meaning-based search. Large (it pulls in PyTorch), so it's left out of the packaged app.
+semantic = ["sentence-transformers>=3.0", "numpy>=1.26"]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+encyclomedia = "encyclomedia.__main__:main"          # the command line
+encyclomedia-app = "encyclomedia.app:main"           # start it and open the browser
+
+[tool.setuptools]
+packages = ["encyclomedia"]
+
+[tool.setuptools.package-data]
+encyclomedia = ["templates/*.html"]
+
+[tool.setuptools.dynamic]
+version = { attr = "encyclomedia.__version__" }

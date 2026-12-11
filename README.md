@@ -12,6 +12,48 @@ python -m encyclomedia serve          # then open http://127.0.0.1:5000
 Your catalog lives in `~/.encyclomedia.db`. Use `--db PATH` to choose another file. If you used the
 original single-file script, run with `--db ~/.media_catalog.db` and that database is upgraded in place.
 
+## Sharing it: the double-click app
+People without Python can use EncycloMedia as an ordinary app. They unzip it and double-click
+`EncycloMedia.exe` (Windows) or `EncycloMedia.app` (Mac). It starts EncycloMedia, opens it in their browser,
+and keeps each person's catalog in their own home folder. Each zip includes **START HERE.txt** with
+instructions for the people you send it to.
+
+**Build it on your own computer.** PyInstaller builds for the system it runs on, so this makes the Windows app
+on Windows and the Mac app on a Mac:
+
+| On | Run | Result |
+|---|---|---|
+| Windows | double-click `packaging\build_windows.bat` | `dist\EncycloMedia-<version>-Windows.zip` |
+| Mac or Linux | `sh packaging/build_mac_linux.sh` | `dist/EncycloMedia-<version>-macOS.zip` (or `-Linux`) |
+
+The build scripts make their own virtual environment (`.build-venv`) with Flask, Pillow and PyInstaller, so
+they leave your PyCharm environment alone.
+
+**Or let GitHub build all three.** `.github/workflows/build.yml` runs the tests and builds the Windows, Mac and
+Linux apps on GitHub's computers on every push to `main`. The zips appear under **Actions → Build apps →
+(the run) → Artifacts**. To publish a version as a download link to send people:
+
+```bash
+git tag v2.1.0
+git push origin v2.1.0
+```
+
+That creates a **GitHub Release** with all three zips attached.
+
+**Notes:**
+- The app includes keyword search but not semantic search. Semantic search needs PyTorch, which would make the
+  download about 2 GB.
+- The app isn't code-signed, so the first launch shows a warning: Windows SmartScreen ("More info → Run
+  anyway") or macOS ("right-click → Open"). START HERE.txt walks people through it. Removing the warning
+  needs a paid certificate (Windows) or an Apple Developer account (Mac).
+- The Mac build from GitHub is for Apple Silicon Macs (M1 and newer).
+- While it runs, the app listens only on `127.0.0.1:8765`, so nobody else on the network can reach it. Opening
+  it a second time just reopens the browser. The page header has a **Quit** button.
+- Python users can also `pip install` it: `pip install .` from this folder gives the commands `encyclomedia`
+  (command line) and `encyclomedia-app` (starts it and opens the browser).
+- The version number is `__version__` in `encyclomedia/__init__.py`. It's shown at the bottom of every page
+  and in the zip names.
+
 ## What's in it
 
 | Module | Does |
@@ -23,6 +65,8 @@ original single-file script, run with `--db ~/.media_catalog.db` and that databa
 | `autofill.py` | Fills in books' blank details from their ISBNs (used on CSV import) |
 | `web.py` + `templates/` | Flask web interface |
 | `__main__.py` | Command line interface |
+| `app.py` | Double-click launcher: starts the web interface and opens the browser |
+| `packaging/` | Builds the app for sharing (PyInstaller recipe, build scripts, icon, START HERE.txt) |
 
 ### Browsing
 The tabs along the top switch between **All** and a page for each media type:

@@ -122,7 +122,7 @@
       <label><input type="radio" name="mode" value="hybrid" {{ 'checked' if mode == 'hybrid' }}> Smart (keywords + meaning)</label>
       <label><input type="radio" name="mode" value="keyword" {{ 'checked' if mode == 'keyword' }}> Exact keywords</label>
     {% else %}
-      <span class="muted">Keyword search · install sentence-transformers for meaning-based search</span>
+      <span class="muted">Keyword search{% if not packaged %} · install sentence-transformers for meaning-based search{% endif %}</span>
     {% endif %}
   </div>
 </form>

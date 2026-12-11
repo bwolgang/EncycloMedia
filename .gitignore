@@ -87,3 +87,9 @@ models/
 Thumbs.db
 ehthumbs.db
 Desktop.ini
+
+# Packaged-app builds
+build/
+dist/
+.build-venv/
+*.egg-info/

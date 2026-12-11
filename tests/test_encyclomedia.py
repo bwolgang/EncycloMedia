@@ -2241,3 +2241,33 @@ def test_web_subtitle(tmp_path):
     client.post(f"/item/{book}/edit", data={"media_type": "book", "title": "Developing and Maintaining Practical Archives",
                                             "extra__subtitle": "A How-To-Do-It Manual"})
     assert Catalog(db).get(book)["extra"]["subtitle"] == "A How-To-Do-It Manual"
+
+
+# --------------------------------------------------------------------------- packaged app
+def test_app_launcher_ping_and_quit(tmp_path):
+    import threading
+    from werkzeug.serving import make_server
+    from encyclomedia import __version__, app as launcher
+
+    flask_app = create_app(tmp_path / "a.db")
+    flask_app.testing = True
+    client = flask_app.test_client()
+    assert client.get("/api/ping").get_data(as_text=True) == f"EncycloMedia {__version__}"
+    assert client.post("/quit").status_code == 404                 # only the launcher can stop it
+    page = client.get("/").get_data(as_text=True)
+    assert f"EncycloMedia {__version__}" in page and 'action="/quit"' not in page
+
+    port = launcher._free_port()
+    assert launcher._port_free(port) and not launcher._already_running(port)
+    server = make_server("127.0.0.1", port, flask_app, threaded=True)
+    flask_app.config["SHUTDOWN"] = lambda: threading.Thread(target=server.shutdown, daemon=True).start()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert launcher._already_running(port) and not launcher._port_free(port)
+        assert 'action="/quit"' in client.get("/").get_data(as_text=True)
+        assert "has stopped" in client.post("/quit").get_data(as_text=True)
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+    finally:
+        server.server_close()

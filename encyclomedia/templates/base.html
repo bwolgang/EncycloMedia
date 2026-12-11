@@ -74,6 +74,9 @@
             border-radius: 999px; padding: 0 7px; font-variant-numeric: tabular-nums; }
   .tab .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
   .tab.active .n { background: var(--accent); color: var(--accent-ink); }
+  nav form.quit { display: inline; margin: 0; }
+  nav form.quit button { padding: 3px 10px; font-size: 13px; }
+  footer.appfoot { font-size: 12px; color: var(--muted); padding: 10px 0 24px; }
 </style>
 {% block head %}{% endblock %}
 </head>
@@ -88,6 +91,11 @@
     <a href="{{ url_for('collections_page') }}">Collections</a>
     <a href="{{ url_for('add', type=tab) if tab in TYPE_SLUG else url_for('add') }}">Add item</a>
     <a class="wide" href="{{ url_for('export_csv', type=tab) if tab in TYPE_SLUG else url_for('export_csv') }}">Export CSV</a>
+    {% if can_quit %}
+    <form class="quit" method="post" action="{{ url_for('quit_app') }}"
+          onsubmit="return confirm('Quit EncycloMedia? Your catalog is saved; open the app again to come back.')">
+      <button type="submit" title="Stop EncycloMedia">Quit</button></form>
+    {% endif %}
   </nav>
 </div></header>
 <nav class="tabs" aria-label="Media types"><div class="wrap">
@@ -119,5 +127,6 @@
   {% endfor %}
   {% block content %}{% endblock %}
 </div></main>
+<footer class="appfoot"><div class="wrap">EncycloMedia {{ app_version }}</div></footer>
 </body>
 </html>

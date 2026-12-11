@@ -1,0 +1,76 @@
+EncycloMedia
+============
+Catalog your books, music, movies and games, and find anything in them.
+EncycloMedia runs on your own computer and opens in your web browser. Nothing
+needs installing, and your catalog stays on your computer.
+
+
+OPENING IT
+----------
+Windows
+  1. Right-click the zip file and choose "Extract All…".
+  2. Open the EncycloMedia folder and double-click EncycloMedia.exe.
+  3. The first time, Windows may say "Windows protected your PC". The app isn't
+     signed with a paid certificate, so Windows doesn't recognise it yet.
+     Click "More info", then "Run anyway".
+  4. A small black window opens, then EncycloMedia opens in your browser.
+     Keep the black window open while you use it. Close it to stop EncycloMedia.
+
+  Tip: right-click EncycloMedia.exe and choose "Send to > Desktop (create shortcut)".
+  Keep the .exe inside its folder; it needs the files next to it.
+
+Mac (Apple Silicon: M1 or newer)
+  1. Double-click the zip file to unzip it.
+  2. Drag EncycloMedia.app into your Applications folder.
+  3. The first time, right-click (or Control-click) EncycloMedia and choose
+     "Open", then "Open" again. The app isn't from the App Store, so macOS asks
+     first. If there's no "Open" button, go to System Settings > Privacy &
+     Security and click "Open Anyway" next to EncycloMedia.
+  4. EncycloMedia opens in your browser. To stop it, click "Quit" at the top of
+     the page.
+
+Linux
+  Unzip it, then run ./EncycloMedia/EncycloMedia from a terminal.
+
+If you close the browser tab, open the app again to get back. It reopens the
+page without starting a second copy. The page's address is
+http://127.0.0.1:8765 while it's running.
+
+
+GETTING STARTED
+---------------
+  * "Add item" adds a book, album, movie or game. For a book, type its ISBN and
+    click Look up to fill in the details and cover.
+  * Already have a list in a spreadsheet? Save it as CSV with at least the
+    columns media_type (book, music, movie or game) and title, then use
+    "Import CSV" on the home page. Books with an ISBN are filled in for you.
+  * Each item's page has Edit, cover upload, lending (Circulation), and Add
+    parts for box sets and deluxe editions.
+  * Genres, Artists, Loans and Collections are at the top of every page.
+
+
+YOUR CATALOG AND BACKUPS
+------------------------
+Your catalog is saved automatically in your home folder:
+    .encyclomedia.db           the catalog itself
+    .encyclomedia_covers       cover images you've uploaded
+(On Windows that's C:\Users\<your name>\. On a Mac it's your home folder; press
+Cmd+Shift+. in Finder to see files that start with a dot.)
+
+Back up both by copying them somewhere safe. "Export CSV" at the top of the page
+also saves your whole catalog as a spreadsheet.
+
+Updating to a newer version: replace the EncycloMedia app or folder with the new
+one. Your catalog is kept, because it lives in your home folder, not in the app.
+
+
+GOOD TO KNOW
+------------
+  * Looking up details online needs an internet connection. Books (Open
+    Library) and music (MusicBrainz) work as they are. Movie and game lookups
+    need free keys from TMDB and IGDB, which most people can skip. You can
+    always type the details in yourself.
+  * Search finds matches by keyword. (The "meaning-based" search in the
+    developer version is left out of this app because it's very large.)
+  * Only you can see your catalog: EncycloMedia only accepts connections from
+    your own computer.

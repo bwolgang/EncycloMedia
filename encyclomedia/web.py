@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import io
 import re
+import sys
 from datetime import date
 from urllib.parse import quote_plus
 
 from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template, request,
                    send_file, url_for)
 
-from . import autofill, covers, metadata
+from . import __version__, autofill, covers, metadata
 from .catalog import PART_KINDS, TITLE_FIELDS, COPY_FIELDS, COPY_LABELS, CORE_FIELDS, CREATOR_LABEL, CREDIT_FIELDS, CREDIT_LABELS, split_names, name_key, surname_first, YEAR_LABEL, DB_DEFAULT, EXTRA_FIELDS, MEDIA_TYPES, Catalog, genre_key, split_genres
 
 FIELD_LABELS = {"isbn": "ISBN", "upc": "UPC", "edition_year": "Edition year (your copy)", "cover_url": "Cover image URL", "tracklist": "Track list",
@@ -195,6 +196,12 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         if "catalog" not in g:
             g.catalog = Catalog(app.config["DB_PATH"], embedder=embedder)
         return g.catalog
+
+    @app.context_processor
+    def app_info():
+        return {"app_version": __version__, "can_quit": bool(app.config.get("SHUTDOWN")),
+                # The double-click app (PyInstaller sets sys.frozen): hide tips meant for developers.
+                "packaged": bool(getattr(sys, "frozen", False))}
 
     @app.context_processor
     def nav_counts():
@@ -856,6 +863,23 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         return jsonify(setting=cat.file_under_setting(name) if name.strip() else None,
                        automatic=cat.automatic_file_under(name, media_type) if name.strip() else "",
                        surname=surname_first(name))
+
+    @app.get("/api/ping")
+    def api_ping():
+        """Lets the launcher see that EncycloMedia is already running."""
+        return Response(f"EncycloMedia {__version__}", mimetype="text/plain")
+
+    @app.post("/quit")
+    def quit_app():
+        """Stop the packaged app (only offered when it was started by the launcher)."""
+        stop = app.config.get("SHUTDOWN")
+        if not stop:
+            abort(404)
+        stop()
+        return ("<!doctype html><meta charset=utf-8><title>EncycloMedia</title>"
+                "<body style=\"font:16px system-ui;padding:40px;color:#333\">"
+                "<h1 style=\"font-family:Georgia\">EncycloMedia has stopped.</h1>"
+                "<p>You can close this tab. Open EncycloMedia again whenever you like.</p>")
 
     @app.get("/api/genres")
     def api_genres():

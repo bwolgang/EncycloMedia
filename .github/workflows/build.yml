@@ -1,0 +1,55 @@
+# Builds the double-click app for Windows, Mac and Linux on GitHub's computers.
+#
+#   * Every push to main: runs the tests, then builds. The zips appear under the
+#     run's "Artifacts" on the repository's Actions tab.
+#   * Pushing a version tag (git tag v2.1.0 && git push origin v2.1.0) also makes a
+#     GitHub Release with the three zips attached, ready to send as a link.
+#   * Or start a build by hand: Actions tab > Build apps > Run workflow.
+name: Build apps
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed only to publish a Release from a tag
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install flask pillow numpy pytest pyinstaller
+      - name: Test
+        run: python -m pytest -q
+      - name: Build
+        run: python packaging/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EncycloMedia-${{ runner.os }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: zips
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: zips/*.zip
+          generate_release_notes: true
