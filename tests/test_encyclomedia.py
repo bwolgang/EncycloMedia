@@ -2432,3 +2432,23 @@ def test_app_launcher_ping_and_quit(tmp_path):
         assert not thread.is_alive()
     finally:
         server.server_close()
+
+
+def test_add_form_says_where_auto_fill_searches(tmp_path, monkeypatch):
+    for name in metadata.KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    metadata.set_keys({})
+    app = create_app(tmp_path / "f.db")
+    app.testing = True
+    client = app.test_client()
+    page = client.get("/add").get_data(as_text=True)               # starts on Book
+    assert '<span id="lookupWhat">books</span>' in page and '<span id="lookupSource">Open Library</span>' in page
+    assert '"game": "Wikipedia"' in page and '"music": "MusicBrainz"' in page
+    page = client.get("/add?type=game").get_data(as_text=True)
+    assert '<span id="lookupWhat">games</span>' in page and '<span id="lookupSource">Wikipedia</span>' in page
+    metadata.set_keys({"IGDB_CLIENT_ID": "id", "IGDB_CLIENT_SECRET": "secret"})
+    try:
+        page = client.get("/add?type=game").get_data(as_text=True)
+        assert '<span id="lookupSource">IGDB</span>' in page and '"game": "IGDB"' in page
+    finally:
+        metadata.set_keys({})

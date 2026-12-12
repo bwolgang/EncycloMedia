@@ -226,10 +226,13 @@
 </div>
 
 <div class="panel">
-  <b>Auto-fill from online databases</b>
-  <p class="muted" style="font-size:13px;margin:4px 0 10px">Type a title, or an ISBN / barcode for books and music, then pick a match.</p>
+  {% set lt = item.media_type if item.media_type in MEDIA_TYPES else 'book' %}
+  <b>Auto-fill {{ '' }}<span id="lookupWhat">{{ TYPE_TITLE[lt]|lower if lt == 'music' else ITEM_NOUN[lt] ~ 's' }}</span>
+    from <span id="lookupSource">{{ lookup_sources[lt] }}</span></b>
+  <p class="muted" style="font-size:13px;margin:4px 0 10px" id="lookupHint">Searches for the media type selected at
+    the top of the form. Type a title, then pick a match.</p>
   <div class="lookup-row">
-    <input id="lookupQ" placeholder="Title or ISBN / barcode">
+    <input id="lookupQ" placeholder="Title">
     <button type="button" id="lookupBtn">Look up</button>
   </div>
   <div class="msg muted" id="lookupMsg"></div>
@@ -250,8 +253,30 @@ const GENRES_BY_TYPE = {{ genres_by_type|tojson }};
 const form = document.getElementById('itemForm');
 const currentType = () => form.querySelector('input[name=media_type]:checked')?.value || 'book';
 
+// Where auto-fill looks for each media type, and what it can search by.
+const LOOKUP_SOURCES = {{ lookup_sources|tojson }};
+const LOOKUP_WHAT = {book: 'books', music: 'music', movie: 'movies', game: 'games'};
+const LOOKUP_BY = {
+  book: ['Title or ISBN', 'Type a title or an ISBN, then pick a match.'],
+  music: ['Title or barcode', 'Type an album title (add the artist to narrow it down) or a barcode, then pick a match.'],
+  movie: ['Title, e.g. Dune (2021)', 'Type a title, then pick a match. Add the year in brackets to narrow it down.'],
+  game: ['Title, e.g. Fallout 4', 'Type a title, then pick a match.'],
+};
+let lastLookupType = null;   // the media type of the results on screen, if any
+
+function syncLookup() {
+  const t = currentType();
+  document.getElementById('lookupWhat').textContent = LOOKUP_WHAT[t];
+  document.getElementById('lookupSource').textContent = LOOKUP_SOURCES[t];
+  document.getElementById('lookupQ').placeholder = LOOKUP_BY[t][0];
+  document.getElementById('lookupHint').textContent = LOOKUP_BY[t][1];
+  // Results for another media type are no use: search again for this one.
+  if (lastLookupType && lastLookupType !== t && document.getElementById('lookupQ').value.trim()) lookup();
+}
+
 function syncType() {
   const t = currentType();
+  if (typeof lookup === 'function') syncLookup();
   document.getElementById('creatorLabel').textContent = CREATOR_LABEL[t];
   document.getElementById('yearLabel').textContent = YEAR_LABEL[t];
   document.getElementById('editionInput').placeholder = EDITION_HINT[t];
@@ -381,12 +406,18 @@ document.getElementById('lookupBtn').addEventListener('click', lookup);
 
 async function lookup() {
   const msg = document.getElementById('lookupMsg'), list = document.getElementById('cands');
-  list.innerHTML = ''; msg.textContent = 'Searching…';
+  const t = currentType();
+  if (!q.value.trim()) { msg.textContent = 'Type a title first.'; return; }
+  list.innerHTML = ''; msg.textContent = `Searching ${LOOKUP_SOURCES[t]}…`;
+  lastLookupType = t;
   try {
-    const res = await fetch(`{{ url_for('api_lookup') }}?type=${currentType()}&q=${encodeURIComponent(q.value)}`);
+    const res = await fetch(`{{ url_for('api_lookup') }}?type=${t}&q=${encodeURIComponent(q.value)}`);
     const data = await res.json();
+    if (t !== currentType()) return;   // the media type changed while searching; a new search is running
     if (data.error) { msg.textContent = data.error; return; }
-    msg.textContent = data.results.length ? `${data.results.length} match(es) — click one to fill the form.` : 'No matches.';
+    msg.textContent = data.results.length
+      ? `${data.results.length} match(es) on ${LOOKUP_SOURCES[t]}. Click one to fill the form.`
+      : `No matches on ${LOOKUP_SOURCES[t]}. Is the right media type selected at the top?`;
     data.results.forEach(c => {
       const li = document.createElement('li'), b = document.createElement('button');
       b.type = 'button';

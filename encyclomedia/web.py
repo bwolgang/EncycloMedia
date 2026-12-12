@@ -203,6 +203,8 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     @app.context_processor
     def app_info():
         return {"app_version": __version__, "can_quit": bool(app.config.get("SHUTDOWN")),
+                # Where auto-fill searches for each media type (changes when keys are added in Settings).
+                "lookup_sources": {t: metadata.source_for(t) for t in MEDIA_TYPES},
                 # The double-click app (PyInstaller sets sys.frozen): hide tips meant for developers.
                 "packaged": bool(getattr(sys, "frozen", False))}
 
