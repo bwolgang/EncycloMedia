@@ -1524,7 +1524,7 @@ def test_artists_links(band_cat, tmp_path):
     app.testing = True
     client = app.test_client()
     assert 'href="/artists">Artists</a>' in client.get("/music").get_data(as_text=True)
-    assert 'href="/artists">Artists</a>' in client.get("/books").get_data(as_text=True)  # header link
+    assert re.search(r'<nav class="menu-panel".*href="/artists"[^>]*>.*Artists</a>', client.get("/books").get_data(as_text=True), re.S)  # menu link
     empty = create_app(tmp_path / "none.db")
     empty.testing = True
     assert "No artists yet." in empty.test_client().get("/artists").get_data(as_text=True)
@@ -1735,7 +1735,7 @@ def test_circulation_on_details_page(tmp_path):
     loan_id = cat.loan_history(swim)[0]["id"]
     assert client.post(f"/loan/{loan_id}/delete").headers["Location"] == f"/item/{swim}#circulation"
     assert cat.loan_history(swim) == []
-    assert 'href="/loans">Loans</a>' in client.get("/").get_data(as_text=True)
+    assert re.search(r'<nav class="menu-panel".*href="/loans"[^>]*>.*Loans</a>', client.get("/").get_data(as_text=True), re.S)
 
 
 def test_cli_lend_return(tmp_path, capsys):
@@ -1813,7 +1813,7 @@ def test_collections_pages(favs):
     app.testing = True
     client = app.test_client()
     assert "No collections yet." in client.get("/collections").get_data(as_text=True)
-    assert 'href="/collections">Collections</a>' in client.get("/").get_data(as_text=True)
+    assert re.search(r'<nav class="menu-panel".*href="/collections"[^>]*>.*Collections</a>', client.get("/").get_data(as_text=True), re.S)
 
     resp = client.post("/collections", data={"name": "Ben's Top Tens", "description": "Favourites"})
     cid = cat.collection_by_name("Ben's Top Tens")["id"]
@@ -2452,3 +2452,19 @@ def test_add_form_says_where_auto_fill_searches(tmp_path, monkeypatch):
         assert '<span id="lookupSource">IGDB</span>' in page and '"game": "IGDB"' in page
     finally:
         metadata.set_keys({})
+
+
+def test_header_has_add_button_and_menu(tmp_path):
+    app = create_app(tmp_path / "h.db")
+    app.testing = True
+    client = app.test_client()
+    page = client.get("/movies").get_data(as_text=True)
+    header = page[page.index("<header>"):page.index("</header>")]
+    assert re.search(r'<a class="add-btn" href="/add\?type=movie"', header)        # adds a movie from Movies
+    menu = header[header.index('<nav class="menu-panel"'):]
+    order = [menu.index(f'href="{u}"') for u in ("/genres", "/artists", "/loans", "/collections",
+                                                   "/export.csv?type=movie", "/settings")]
+    assert order == sorted(order) and "Export CSV (Movies)" in menu
+    assert "Quit EncycloMedia" not in menu                                       # only in the packaged app
+    settings = client.get("/settings").get_data(as_text=True)
+    assert 'href="/settings" class="current"' in settings

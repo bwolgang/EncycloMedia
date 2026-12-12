@@ -10,6 +10,7 @@
     --accent: #8a3b12; --accent-ink: #ffffff; --ok: #2f6b3a; --err: #a12a2a;
     --book: #8a3b12; --music: #2b5d8a; --movie: #6b3a8a; --game: #2f6b3a;
     --chip: #efebe2;
+    --add: #2e8b47; --add-hover: #25733a;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -17,6 +18,7 @@
       --accent: #e08a55; --accent-ink: #161513; --ok: #7cc38a; --err: #ec8a8a;
       --book: #e08a55; --music: #79aee0; --movie: #c39be0; --game: #7cc38a;
       --chip: #2b2925;
+      --add: #3a9d55; --add-hover: #45b062;
     }
   }
   * { box-sizing: border-box; }
@@ -30,7 +32,38 @@
   .brand { font-family: Georgia, "Times New Roman", serif; font-size: 22px; font-weight: 700;
            color: var(--ink); text-decoration: none; letter-spacing: .3px; }
   .brand span { color: var(--accent); }
-  header nav { margin-left: auto; display: flex; gap: 14px; font-size: 14px; }
+  .actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  /* Add item: a white plus in a green circle, with its label. */
+  .add-btn { display: inline-flex; align-items: center; gap: 8px; padding: 4px 14px 4px 4px; border-radius: 999px;
+             font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; white-space: nowrap;
+             border: 1px solid var(--line); background: var(--panel); }
+  .add-btn .plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+                   background: var(--add); color: #fff; transition: background .15s; }
+  .add-btn:hover { border-color: var(--add); }
+  .add-btn:hover .plus { background: var(--add-hover); }
+  .add-btn:focus-visible, .menu summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* The menu (☰): everything else. */
+  .menu { position: relative; }
+  .menu summary { list-style: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 8px;
+                  border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu summary:hover, .menu[open] summary { border-color: var(--accent); color: var(--accent); }
+  .menu-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; min-width: 210px; padding: 6px;
+                background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+                box-shadow: 0 8px 24px rgba(0, 0, 0, .14); }
+  .menu-panel a, .menu-panel button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+                  border: 0; border-radius: 6px; background: none; color: var(--ink); font-size: 14px;
+                  text-decoration: none; text-align: left; cursor: pointer; }
+  .menu-panel a:hover, .menu-panel button:hover, .menu-panel a:focus-visible, .menu-panel button:focus-visible {
+                  background: var(--chip); outline: none; }
+  .menu-panel a.current { font-weight: 600; }
+  .menu-panel a.current::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+                                 margin-left: auto; }
+  .menu-panel svg { flex: none; color: var(--muted); }
+  .menu-panel hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
+  .menu-panel form { margin: 0; }
+  .menu-panel button.quit { color: var(--err); }
+  .menu-panel button.quit svg { color: var(--err); }
   main { padding: 24px 0 48px; }
   .btn, button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
                  padding: 7px 14px; border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-block; }
@@ -52,14 +85,7 @@
           border: 1px solid var(--line); text-decoration: none; }
   a.chip:hover { border-color: var(--accent); color: var(--accent); }
   .chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  header nav a { white-space: nowrap; }
-  @media (max-width: 640px) { header nav { gap: 12px; font-size: 13px; } .brand { font-size: 19px; } }
-  /* Phones: logo on one row, links on a scrollable row below, so none get cut off. */
-  @media (max-width: 560px) {
-    header .wrap { height: auto; flex-wrap: wrap; row-gap: 6px; padding-top: 10px; padding-bottom: 8px; }
-    header nav { margin-left: 0; width: 100%; overflow-x: auto; scrollbar-width: none; gap: 16px; }
-    header nav::-webkit-scrollbar { display: none; }
-  }
+  @media (max-width: 400px) { .brand { font-size: 19px; } .add-btn { padding-right: 12px; } }
   /* Media tabs: All / Books / Music / Movies / Games */
   .tabs { background: var(--panel); border-bottom: 1px solid var(--line); }
   .tabs .wrap { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; position: relative; }
@@ -74,8 +100,6 @@
             border-radius: 999px; padding: 0 7px; font-variant-numeric: tabular-nums; }
   .tab .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
   .tab.active .n { background: var(--accent); color: var(--accent-ink); }
-  nav form.quit { display: inline; margin: 0; }
-  nav form.quit button { padding: 3px 10px; font-size: 13px; }
   footer.appfoot { font-size: 12px; color: var(--muted); padding: 10px 0 24px; }
 </style>
 {% block head %}{% endblock %}
@@ -84,20 +108,33 @@
 <header><div class="wrap">
   <a class="brand" href="{{ url_for('index') }}">Encyclo<span>Media</span></a>
   {% set tab = active_tab|default('') %}
-  <nav>
-    <a href="{{ url_for('genres_page') }}">Genres</a>
-    <a class="wide" href="{{ url_for('artists_page') }}">Artists</a>
-    <a href="{{ url_for('loans_page') }}">Loans</a>
-    <a href="{{ url_for('collections_page') }}">Collections</a>
-    <a href="{{ url_for('add', type=tab) if tab in TYPE_SLUG else url_for('add') }}">Add item</a>
-    <a class="wide" href="{{ url_for('export_csv', type=tab) if tab in TYPE_SLUG else url_for('export_csv') }}">Export CSV</a>
-    <a href="{{ url_for('settings_page') }}">Settings</a>
-    {% if can_quit %}
-    <form class="quit" method="post" action="{{ url_for('quit_app') }}"
-          onsubmit="return confirm('Quit EncycloMedia? Your catalog is saved; open the app again to come back.')">
-      <button type="submit" title="Stop EncycloMedia">Quit</button></form>
-    {% endif %}
-  </nav>
+  <div class="actions">
+    <a class="add-btn" href="{{ url_for('add', type=tab) if tab in TYPE_SLUG else url_for('add') }}"
+       title="Add an item to your catalog">
+      <span class="plus" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11"
+        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>Add item</a>
+    <details class="menu" id="mainMenu">
+      <summary aria-label="Menu" title="Menu"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></summary>
+      <nav class="menu-panel" aria-label="Main menu">
+        {% set here = request.endpoint %}
+        <a href="{{ url_for('genres_page') }}" class="{{ 'current' if here == 'genres_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/></svg>Genres</a>
+        <a href="{{ url_for('artists_page') }}" class="{{ 'current' if here == 'artists_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.2-3.6 4-5.5 7-5.5s5.8 1.9 7 5.5"/></svg>Artists</a>
+        <a href="{{ url_for('loans_page') }}" class="{{ 'current' if here == 'loans_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>Loans</a>
+        <a href="{{ url_for('collections_page') }}" class="{{ 'current' if here in ('collections_page', 'collection_page') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Collections</a>
+        <hr>
+        <a href="{{ url_for('export_csv', type=tab) if tab in TYPE_SLUG else url_for('export_csv') }}"
+           title="Download {{ 'your ' ~ TYPE_TITLE[tab]|lower if tab in TYPE_SLUG else 'your whole catalog' }} as a spreadsheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>Export CSV{{ ' (' ~ TYPE_TITLE[tab] ~ ')' if tab in TYPE_SLUG }}</a>
+        <a href="{{ url_for('settings_page') }}" class="{{ 'current' if here == 'settings_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
+        {% if can_quit %}
+        <hr>
+        <form method="post" action="{{ url_for('quit_app') }}"
+              onsubmit="return confirm('Quit EncycloMedia? Your catalog is saved; open the app again to come back.')">
+          <button type="submit" class="quit"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>Quit EncycloMedia</button></form>
+        {% endif %}
+      </nav>
+    </details>
+  </div>
 </div></header>
 <nav class="tabs" aria-label="Media types"><div class="wrap">
   <a class="tab {{ 'active' if tab == 'all' }}" href="{{ url_for('index') }}">All
@@ -108,6 +145,16 @@
   {% endfor %}
 </div></nav>
 <script>
+  // The menu (☰) closes when you click elsewhere, press Escape, or pick an item.
+  (() => {
+    const menu = document.getElementById('mainMenu');
+    document.addEventListener('click', e => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); }
+    });
+    menu.addEventListener('toggle', () => { if (menu.open) menu.querySelector('.menu-panel a').focus(); });
+    menu.querySelectorAll('.menu-panel a').forEach(a => a.addEventListener('click', () => { menu.open = false; }));
+  })();
   // On narrow screens the tab row scrolls sideways: bring the current tab into view.
   (() => {
     const tab = document.querySelector('.tabs .tab.active');

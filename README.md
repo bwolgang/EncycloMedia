@@ -52,7 +52,7 @@ That creates a **GitHub Release** with all four zips attached.
   Intel Mac machine (`macos-15-intel`) is its last, available until about August 2027. After that, an Intel
   build needs an Intel Mac to run `packaging/build_mac_linux.sh`.
 - While it runs, the app listens only on `127.0.0.1:8765`, so nobody else on the network can reach it. Opening
-  it a second time just reopens the browser. The page header has a **Quit** button.
+  it a second time just reopens the browser. **Quit EncycloMedia** is at the bottom of the ☰ menu.
 - Python users can also `pip install` it: `pip install .` from this folder gives the commands `encyclomedia`
   (command line) and `encyclomedia-app` (starts it and opens the browser).
 - The version number is `__version__` in `encyclomedia/__init__.py`. It's shown at the bottom of every page
@@ -71,6 +71,13 @@ That creates a **GitHub Release** with all four zips attached.
 | `__main__.py` | Command line interface |
 | `app.py` | Double-click launcher: starts the web interface and opens the browser |
 | `packaging/` | Builds the app for sharing (PyInstaller recipe, build scripts, icon, START HERE.txt) |
+
+### Getting around
+The header has two buttons on the right:
+- **Add item** (white + in a green circle) opens the add form, starting on the media type of the page you're on.
+- **☰ (menu)** holds Genres, Artists, Loans, Collections, Export CSV and Settings, plus Quit in the packaged app.
+  On a media type's page, Export CSV exports just that type, e.g. "Export CSV (Games)". The page you're on is
+  marked with a dot, and the menu closes when you pick something, click elsewhere or press Esc.
 
 ### Browsing
 The tabs along the top switch between **All** and a page for each media type:
@@ -102,7 +109,7 @@ The tabs along the top switch between **All** and a page for each media type:
     items. For music, **Solo artist: use surname** fills it in (Kate Bush → Bush, Kate). MusicBrainz
     auto-fill sets it for you. Leave it blank for automatic filing.
   - Within one creator, items are listed oldest first.
-- **Artists page** (`/artists`, linked in the header and on the Music page): every artist in your music
+- **Artists page** (`/artists`, in the ☰ menu and linked on the Music page): every artist in your music
   collection, grouped by the letter they're filed under, with an album count. For each artist, choose
   **Band** (as written), **Solo artist** (by surname) or **Custom**, then click **Save** once. Use the
   **Find an artist** box to filter a long list. Unsaved changes are highlighted, and the page warns you before
@@ -112,7 +119,7 @@ The tabs along the top switch between **All** and a page for each media type:
 - Older links such as `/?type=book` redirect to the matching page.
 
 ### Collections
-Your own lists of items from across your catalog, such as "Ben's Top Tens". The **Collections** page (header link,
+Your own lists of items from across your catalog, such as "Ben's Top Tens". The **Collections** page (☰ menu,
 `/collections`) shows each collection with its covers and counts, plus a form to create a new one.
 - **A collection's page** groups its items into Books, Music, Movies and Games and **ranks each group** (1, 2, 3…).
   Use ↑ ↓ to reorder within a group and ✕ to take an item out. The item stays in your catalog.
@@ -176,7 +183,7 @@ Each details page has a **Circulation** section showing whether the item is **Av
   Nov 10, 2026 → Nov 24, 2026 · 14 days. A record entered by mistake can be deleted with its ✕.
 - An item can only be lent to one person at a time. Browse lists show "On loan to Conor" in place of its
   location, in red once it's past its due date.
-- The **Loans** page (header link, `/loans`) lists everything currently out, oldest first, with overdue items
+- The **Loans** page (☰ menu, `/loans`) lists everything currently out, oldest first, with overdue items
   highlighted and a **Returned** button for each, plus recent returns.
 - Command line: `lend ID "Conor" [--date] [--due] [--note]`, `return ID [--date]`, and `loans`.
 - Loan history is kept in the database (back up your `.db` file). It isn't part of CSV export.
@@ -350,7 +357,7 @@ Every media type works without any setup:
 
   Wikidata is searched first, keeping only films (or only video games), so "Dune" finds the films rather than
   the novel. `Dune (2021)` puts the 2021 film first.
-- **Optional keys** on the **Settings** page (header link) switch to specialist databases that also cover
+- **Optional keys** on the **Settings** page (☰ menu) switch to specialist databases that also cover
   smaller releases:
   - **TMDB** for movies: a free key from themoviedb.org → Settings → API;
   - **IGDB** for games: a free Twitch app from dev.twitch.tv/console, giving a Client ID and Client Secret.
