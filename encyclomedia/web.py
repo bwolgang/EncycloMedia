@@ -5,6 +5,7 @@ then open http://127.0.0.1:5000 in a browser.
 from __future__ import annotations
 
 import io
+import os
 import re
 import sys
 from datetime import date
@@ -186,9 +187,11 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
                                  CREATOR_LABEL=CREATOR_LABEL, YEAR_LABEL=YEAR_LABEL, label=label,
                                  semantic_on=embedder is not None)
 
-    # Clear out any cover files left behind last time (e.g. ones Windows had locked).
+    # Clear out any cover files left behind last time (e.g. ones Windows had locked),
+    # and use any lookup keys saved on the Settings page.
     startup = Catalog(app.config["DB_PATH"])
     startup.prune_covers()
+    metadata.set_keys(startup.settings())
     startup.conn.close()
 
     def catalog() -> Catalog:
@@ -863,6 +866,25 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         return jsonify(setting=cat.file_under_setting(name) if name.strip() else None,
                        automatic=cat.automatic_file_under(name, media_type) if name.strip() else "",
                        surname=surname_first(name))
+
+    @app.route("/settings", methods=["GET", "POST"])
+    def settings_page():
+        """Optional TMDB / IGDB keys, which lookup service each media type uses, and credits."""
+        cat = catalog()
+        if request.method == "POST":
+            for name in metadata.KEY_NAMES:
+                if request.form.get(f"clear_{name}"):
+                    cat.set_setting(name, "")
+                elif request.form.get(name, "").strip():   # blank keeps what's saved
+                    cat.set_setting(name, request.form[name])
+            metadata.set_keys(cat.settings())
+            flash("Settings saved.", "ok")
+            return redirect(url_for("settings_page"))
+        saved = cat.settings()
+        return render_template("settings.html", saved={k: bool(saved.get(k)) for k in metadata.KEY_NAMES},
+                               from_env={k: bool(os.environ.get(k, "").strip()) and not saved.get(k)
+                                         for k in metadata.KEY_NAMES},
+                               sources={t: metadata.source_for(t) for t in MEDIA_TYPES})
 
     @app.get("/api/ping")
     def api_ping():

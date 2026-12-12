@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Settings · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0 0 4px; }
+  .intro { font-size: 14px; margin: 0 0 22px; max-width: 680px; }
+  section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 18px; }
+  section.panel h2 { font-size: 17px; margin: 0 0 4px; }
+  section.panel > p { font-size: 14px; color: var(--muted); margin: 0 0 12px; max-width: 700px; }
+  table.sources { border-collapse: collapse; font-size: 14px; width: 100%; max-width: 620px; }
+  table.sources td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.sources tr:last-child td { border-bottom: 0; }
+  table.sources td:first-child { width: 90px; font-weight: 600; }
+  table.sources .how { color: var(--muted); }
+  .keys { display: grid; gap: 16px; max-width: 620px; }
+  .key h3 { font-size: 15px; margin: 0 0 2px; }
+  .key p { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+  .key label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .key .state { font-size: 12px; font-weight: 600; color: var(--ok); }
+  .key .state.off { color: var(--muted); font-weight: 400; }
+  .key label.clear { display: flex; gap: 6px; align-items: center; color: var(--ink); }
+  .key label.clear input { width: auto; }
+  .credits { font-size: 14px; line-height: 1.6; max-width: 700px; }
+  .credits ul { margin: 6px 0 10px; padding-left: 20px; }
+  .credits .notice { font-size: 13px; color: var(--muted); }
+</style>
+{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<p class="intro muted">Auto-fill looks up details online when you add an item. Every media type works without setting
+  anything up. Keys for TMDB and IGDB are optional extras.</p>
+
+<section class="panel">
+  <h2>Where auto-fill looks</h2>
+  <p>Used when you click Look up on the add form.</p>
+  <table class="sources">
+    {% for t in MEDIA_TYPES %}
+    <tr><td class="t-{{ t }}">{{ TYPE_TITLE[t] }}</td>
+      <td><b>{{ sources[t] }}</b>
+        <span class="how">· {{ {'Open Library': 'by ISBN or title', 'MusicBrainz': 'by barcode or title',
+          'Wikipedia': 'by title, with facts from Wikidata', 'TMDB': 'by title, with your key',
+          'IGDB': 'by title, with your key'}[sources[t]] }}</span></td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section class="panel">
+  <h2>Optional lookup keys</h2>
+  <p>Wikipedia covers most well-known movies and games. TMDB and IGDB are specialist databases that also cover
+    smaller releases and usually have better posters and box art. Both are free for personal use, but each person
+    needs their own key. Keys are saved only in your catalog on this computer.</p>
+  <form method="post" class="keys" autocomplete="off">
+    <div class="key">
+      <h3>TMDB, for movies
+        {% if saved.TMDB_API_KEY %}<span class="state">✓ Key saved</span>
+        {% elif from_env.TMDB_API_KEY %}<span class="state">✓ Set by environment variable</span>
+        {% else %}<span class="state off">Not set: using Wikipedia</span>{% endif %}</h3>
+      <p>Create a free account at themoviedb.org, then go to Settings → API to request a key ("Developer", personal
+        use). Paste either the API Key or the API Read Access Token.</p>
+      <label>API key or Read Access Token
+        <input type="password" name="TMDB_API_KEY" placeholder="{{ 'Saved; leave blank to keep it' if saved.TMDB_API_KEY else 'Paste your key' }}"></label>
+      {% if saved.TMDB_API_KEY %}<label class="clear"><input type="checkbox" name="clear_TMDB_API_KEY" value="1"> Remove this key (go back to Wikipedia)</label>{% endif %}
+    </div>
+    <div class="key">
+      <h3>IGDB, for games
+        {% if saved.IGDB_CLIENT_ID and saved.IGDB_CLIENT_SECRET %}<span class="state">✓ Keys saved</span>
+        {% elif from_env.IGDB_CLIENT_ID %}<span class="state">✓ Set by environment variables</span>
+        {% else %}<span class="state off">Not set: using Wikipedia</span>{% endif %}</h3>
+      <p>IGDB uses a Twitch login. At dev.twitch.tv/console, register an application (any name; OAuth redirect URL
+        <code>http://localhost</code>; category "Application Integration"), then copy its Client ID and create a
+        Client Secret. Both are needed.</p>
+      <label>Client ID
+        <input type="password" name="IGDB_CLIENT_ID" placeholder="{{ 'Saved; leave blank to keep it' if saved.IGDB_CLIENT_ID else 'Paste the Client ID' }}"></label>
+      <label>Client Secret
+        <input type="password" name="IGDB_CLIENT_SECRET" placeholder="{{ 'Saved; leave blank to keep it' if saved.IGDB_CLIENT_SECRET else 'Paste the Client Secret' }}"></label>
+      {% if saved.IGDB_CLIENT_ID or saved.IGDB_CLIENT_SECRET %}<label class="clear"><input type="checkbox" name="clear_IGDB_CLIENT_ID" value="1"
+        onchange="this.form.clear_IGDB_CLIENT_SECRET.checked = this.checked"> Remove these keys (go back to Wikipedia)</label>
+        <input type="checkbox" name="clear_IGDB_CLIENT_SECRET" value="1" hidden>{% endif %}
+    </div>
+    <div><button class="primary" type="submit">Save</button></div>
+  </form>
+</section>
+
+<section class="panel credits" id="about">
+  <h2>About</h2>
+  <p style="color:var(--ink)">EncycloMedia {{ app_version }}. Your catalog is kept on this computer.</p>
+  Details and cover images found by auto-fill come from:
+  <ul>
+    <li><b>Open Library</b> (books), from the Internet Archive</li>
+    <li><b>MusicBrainz</b> and the <b>Cover Art Archive</b> (music)</li>
+    <li><b>Wikidata</b> and <b>Wikipedia</b> (movies and games). Wikidata's facts are CC0, and summaries copied into
+      an item's notes are marked "Summary from Wikipedia" (CC BY-SA).</li>
+    <li><b>TMDB</b> (movies) and <b>IGDB</b> (games), when you've added keys above</li>
+  </ul>
+  <p class="notice">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+</section>
+{% endblock %}

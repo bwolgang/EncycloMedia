@@ -243,6 +243,7 @@ def main(argv=None):
         return
 
     cat = Catalog(args.db, embedder=embedder)
+    metadata.set_keys(cat.settings())   # TMDB / IGDB keys saved on the web Settings page
 
     try:
         if args.cmd == "add":

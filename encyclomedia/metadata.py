@@ -3,8 +3,13 @@ Auto-fill item details from free online databases.
 
     book   Open Library   by ISBN or title          no key needed
     music  MusicBrainz    by barcode or title       no key needed (1 request/second limit)
-    movie  TMDB           by title                  free API key: TMDB_API_KEY
-    game   IGDB           by title                  free Twitch app: IGDB_CLIENT_ID + IGDB_CLIENT_SECRET
+    movie  Wikipedia      by title                  no key needed (Wikidata + Wikipedia)
+           TMDB           by title                  instead, when a free TMDB key is set
+    game   Wikipedia      by title                  no key needed (Wikidata + Wikipedia)
+           IGDB           by title                  instead, when a free Twitch app is set up
+
+Keys come from the Settings page (set_keys) or environment variables: TMDB_API_KEY,
+IGDB_CLIENT_ID and IGDB_CLIENT_SECRET.
 
 Every lookup returns a list of candidate dicts shaped like catalog items:
     {"media_type", "title", "creator", "year", "genre", "format", "notes", "extra": {...}, "source"}
@@ -20,13 +25,41 @@ import re
 import time
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-# MusicBrainz asks clients to identify themselves with an app name and contact.
-# Set ENCYCLOMEDIA_CONTACT to an email or URL of your choosing.
+from . import __version__
+
+# MusicBrainz and Wikimedia ask clients to identify themselves with an app name and a way
+# to get in touch. Set ENCYCLOMEDIA_CONTACT to an email or URL to add yours.
 _contact = os.environ.get("ENCYCLOMEDIA_CONTACT", "").strip()
-USER_AGENT = "EncycloMedia/2.0" + (f" ( {_contact} )" if _contact else "")
+USER_AGENT = (f"EncycloMedia/{__version__} (https://github.com/bwolgang/EncycloMedia"
+              + (f"; {_contact}" if _contact else "") + ")")
+
+# Optional keys for TMDB (movies) and IGDB (games), set from the Settings page.
+# Environment variables of the same names work too.
+KEY_NAMES = ("TMDB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET")
+_keys: dict[str, str] = {}
+
+
+def set_keys(keys: dict) -> None:
+    """Use these keys (e.g. from the Settings page) in place of environment variables."""
+    _keys.clear()
+    _keys.update({k: str(v).strip() for k, v in (keys or {}).items() if k in KEY_NAMES and str(v or "").strip()})
+    _igdb_token.update(value=None, expires=0.0)
+
+
+def get_key(name) -> str:
+    return _keys.get(name) or os.environ.get(name, "").strip()
+
+
+def source_for(media_type) -> str:
+    """Which service a title lookup for this media type uses right now."""
+    if media_type == "movie":
+        return "TMDB" if get_key("TMDB_API_KEY") else "Wikipedia"
+    if media_type == "game":
+        return "IGDB" if get_key("IGDB_CLIENT_ID") and get_key("IGDB_CLIENT_SECRET") else "Wikipedia"
+    return {"book": "Open Library", "music": "MusicBrainz"}.get(media_type, "")
 
 
 class MetadataError(Exception):
@@ -297,9 +330,9 @@ TMDB = "https://api.themoviedb.org/3"
 
 
 def _tmdb(path, params=None):
-    key = os.environ.get("TMDB_API_KEY", "").strip()
+    key = get_key("TMDB_API_KEY")
     if not key:
-        raise MetadataError("Movie lookup needs a free TMDB key: set the TMDB_API_KEY environment variable.")
+        raise MetadataError("TMDB lookup needs a free TMDB key: add it on the Settings page.")
     params, headers = dict(params or {}), {}
     if key.startswith("eyJ"):  # v4 "read access token"
         headers["Authorization"] = f"Bearer {key}"
@@ -349,10 +382,9 @@ _igdb_token = {"value": None, "expires": 0.0}
 
 
 def _igdb_auth():
-    cid = os.environ.get("IGDB_CLIENT_ID", "").strip()
-    secret = os.environ.get("IGDB_CLIENT_SECRET", "").strip()
+    cid, secret = get_key("IGDB_CLIENT_ID"), get_key("IGDB_CLIENT_SECRET")
     if not (cid and secret):
-        raise MetadataError("Game lookup needs a free Twitch developer app: set IGDB_CLIENT_ID and IGDB_CLIENT_SECRET.")
+        raise MetadataError("IGDB lookup needs a free Twitch developer app: add its client ID and secret on the Settings page.")
     if not _igdb_token["value"] or time.time() > _igdb_token["expires"]:
         tok = _http("https://id.twitch.tv/oauth2/token",
                     {"client_id": cid, "client_secret": secret, "grant_type": "client_credentials"},
@@ -389,6 +421,181 @@ def game_search(query: str, limit=5) -> list[dict]:
     return [parse_igdb_game(g) for g in data]
 
 
+# --------------------------------------------------------------------------- Wikipedia (movies, games)
+# No key needed. Wikidata (structured facts: director, cast, developer, platforms...) finds
+# the film or game; its English Wikipedia article supplies a short summary and the poster
+# or cover art. Wikidata's data is CC0; the Wikipedia summary is credited in the notes.
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+WIKIPEDIA_SUMMARY = "https://en.wikipedia.org/api/rest_v1/page/summary/"
+
+# Wikidata "instance of" (P31) values that count as a film or a video game.
+FILM_TYPES = {"Q11424", "Q24869", "Q24862", "Q93204", "Q506240", "Q202866", "Q226730", "Q229390",
+              "Q20650540", "Q29168811", "Q842256", "Q130232", "Q17517379", "Q1259759", "Q24856"}
+GAME_TYPES = {"Q7889", "Q209163", "Q65963104", "Q111223304", "Q64170203", "Q4393107", "Q21125433"}
+_KIND_WORDS = {"movie": re.compile(r"\b(film|movie)\b", re.I),
+               "game": re.compile(r"\bvideo ?game\b", re.I)}
+MINUTE, HOUR = "Q7727", "Q25235"
+
+
+def _wikidata(params):
+    return _http(WIKIDATA_API, {**params, "format": "json"})
+
+
+def _claims(entity: dict, prop: str) -> list:
+    """The values of one property, best-ranked first; deprecated ones are left out."""
+    claims = [c for c in (entity.get("claims") or {}).get(prop, []) if c.get("rank") != "deprecated"]
+    preferred = [c for c in claims if c.get("rank") == "preferred"]
+    out = []
+    for c in preferred + [c for c in claims if c not in preferred]:
+        snak = c.get("mainsnak") or {}
+        if snak.get("snaktype", "value") == "value" and "datavalue" in snak:
+            out.append(snak["datavalue"]["value"])
+    return out
+
+
+def _item_ids(entity: dict, prop: str) -> list[str]:
+    return list(dict.fromkeys(v["id"] for v in _claims(entity, prop) if isinstance(v, dict) and v.get("id")))
+
+
+def _label(entity: dict) -> str | None:
+    """The English name, or the "mul" (same in every language) name Wikidata now uses for
+    many titles and people in place of a separate English one."""
+    labels = entity.get("labels") or {}
+    return ((labels.get("en") or labels.get("mul")) or {}).get("value")
+
+
+_DISAMBIGUATION = re.compile(r"\s*\((?:[^()]*\b(?:film|movie|video ?game|game)\b[^()]*)\)\s*$", re.I)
+
+
+def _title(entity: dict, summary: dict) -> str | None:
+    """The work's own title: "Dune", not the article name "Dune (2021 film)"."""
+    title = _label(entity) or summary.get("title") or ""
+    return _DISAMBIGUATION.sub("", title).strip() or None
+
+
+def _first_year(entity: dict) -> int | None:
+    years = [_year(v.get("time", "").lstrip("+")) for v in _claims(entity, "P577") if isinstance(v, dict)]
+    years = [y for y in years if y]
+    return min(years) if years else None
+
+
+def _is_kind(entity: dict, kind: str) -> bool:
+    types = FILM_TYPES if kind == "movie" else GAME_TYPES
+    if set(_item_ids(entity, "P31")) & types:
+        return True
+    description = ((entity.get("descriptions") or {}).get("en") or {}).get("value", "")
+    return bool(_KIND_WORDS[kind].search(description))
+
+
+def _genre_name(label: str, kind: str) -> str:
+    """'science fiction film' -> 'Science fiction'; 'role-playing video game' -> 'Role-playing'."""
+    suffix = r"\s+(film|movie)s?$" if kind == "movie" else r"\s+(video\s+)?games?$"
+    name = re.sub(suffix, "", label.strip(), flags=re.I) or label.strip()
+    return name[:1].upper() + name[1:]
+
+
+def _summary_text(summary: dict) -> str | None:
+    text = " ".join(str(summary.get("extract") or "").split())
+    return f"{text}\n\n(Summary from Wikipedia)" if text else None
+
+
+def _summary_image(summary: dict) -> str | None:
+    return (summary.get("originalimage") or {}).get("source") or (summary.get("thumbnail") or {}).get("source")
+
+
+def parse_wikidata_movie(e: dict, labels: dict, summary: dict | None = None) -> dict:
+    summary = summary or {}
+    names = lambda prop, n=None: [labels[i] for i in _item_ids(e, prop) if i in labels][:n]
+    runtime = None
+    for v in _claims(e, "P2047"):
+        unit = str(v.get("unit", "")).rsplit("/", 1)[-1]
+        amount = float(str(v.get("amount", "0")).lstrip("+") or 0)
+        if amount and unit in (MINUTE, HOUR):
+            runtime = f"{round(amount * (60 if unit == HOUR else 1))} min"
+            break
+    return _candidate(
+        "movie", _title(e, summary), "Wikipedia",
+        creator=", ".join(names("P57")) or None,
+        year=_first_year(e),
+        genre=", ".join(dict.fromkeys(_genre_name(g, "movie") for g in names("P136", 3))) or None,
+        notes=_summary_text(summary),
+        extra={"composer": ", ".join(names("P86")) or None,
+               "runtime": runtime,
+               "rating": (names("P1657", 1) or [None])[0],
+               "cast": ", ".join(names("P161", 6)) or None,
+               "wikidata_id": e.get("id"),
+               "cover_url": _summary_image(summary)},
+    )
+
+
+def parse_wikidata_game(e: dict, labels: dict, summary: dict | None = None) -> dict:
+    summary = summary or {}
+    names = lambda prop, n=None: [labels[i] for i in _item_ids(e, prop) if i in labels][:n]
+    return _candidate(
+        "game", _title(e, summary), "Wikipedia",
+        creator=", ".join(names("P178")) or None,
+        year=_first_year(e),
+        genre=", ".join(dict.fromkeys(_genre_name(g, "game") for g in names("P136", 3))) or None,
+        notes=_summary_text(summary),
+        extra={"designer": ", ".join(names("P287")) or None,
+               "publisher": ", ".join(names("P123")) or None,
+               "platform": ", ".join(names("P400")) or None,
+               "wikidata_id": e.get("id"),
+               "cover_url": _summary_image(summary)},
+    )
+
+
+# Properties whose items need names: director, composer, cast, genre, rating, developer,
+# designer, publisher, platform.
+_NAMED = {"movie": ("P57", "P86", "P161", "P136", "P1657"), "game": ("P178", "P287", "P123", "P400", "P136")}
+
+
+def wikipedia_search(media_type: str, query: str, limit=5) -> list[dict]:
+    """Films or games matching a title, from Wikidata and English Wikipedia (no key needed).
+    "Dune (2021)" puts the 2021 film first."""
+    year = None
+    m = re.search(r"\((\d{4})\)\s*$", query)
+    if m:
+        year, query = int(m.group(1)), query[:m.start()].strip()
+    hits = _wikidata({"action": "wbsearchentities", "search": query, "language": "en", "uselang": "en",
+                      "type": "item", "limit": 30}).get("search", [])
+    ids = [h["id"] for h in hits if h.get("id")]
+    if not ids:
+        return []
+    entities = []
+    for start in range(0, len(ids), 50):
+        got = _wikidata({"action": "wbgetentities", "ids": "|".join(ids[start:start + 50]),
+                         "props": "labels|descriptions|claims|sitelinks", "languages": "en|mul",
+                         "sitefilter": "enwiki"}).get("entities", {})
+        entities += [got[i] for i in ids[start:start + 50] if i in got]
+    found = [e for e in entities if _is_kind(e, media_type)]
+    if year:
+        found.sort(key=lambda e: _first_year(e) != year)   # the asked-for year first, order kept otherwise
+    found = found[:limit]
+    if not found:
+        return []
+
+    wanted = list(dict.fromkeys(i for e in found for p in _NAMED[media_type] for i in _item_ids(e, p)))
+    labels = {}
+    for start in range(0, len(wanted), 50):
+        got = _wikidata({"action": "wbgetentities", "ids": "|".join(wanted[start:start + 50]),
+                         "props": "labels", "languages": "en|mul"}).get("entities", {})
+        labels.update({i: _label(v) for i, v in got.items() if _label(v)})
+
+    parse = parse_wikidata_movie if media_type == "movie" else parse_wikidata_game
+    results = []
+    for e in found:
+        page = ((e.get("sitelinks") or {}).get("enwiki") or {}).get("title")
+        summary = {}
+        if page:
+            try:
+                summary = _http(WIKIPEDIA_SUMMARY + quote(page.replace(" ", "_"), safe=""))
+            except MetadataError:
+                summary = {}   # the facts from Wikidata are still worth having
+        results.append(parse(e, labels, summary))
+    return results
+
+
 # --------------------------------------------------------------------------- entry point
 def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5) -> list[dict]:
     """Look up candidates for an item. `code` is an ISBN or barcode; a query that
@@ -406,5 +613,10 @@ def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5) -> 
     if media_type in ("movie", "game"):
         if code and not query:
             raise MetadataError(f"There's no free barcode database for {media_type}s; search by title instead.")
-        return movie_search(query, limit) if media_type == "movie" else game_search(query, limit)
+        source = source_for(media_type)
+        if source == "TMDB":
+            return movie_search(query, limit)
+        if source == "IGDB":
+            return game_search(query, limit)
+        return wikipedia_search(media_type, query, limit)
     raise MetadataError(f"Unknown media type {media_type!r}")

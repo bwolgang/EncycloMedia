@@ -64,7 +64,7 @@ That creates a **GitHub Release** with all four zips attached.
 |---|---|
 | `catalog.py` | SQLite storage, type-specific fields, multi-genre tagging, BM25 keyword search, hybrid search, CSV import/export |
 | `semantic.py` | Optional sentence-embedding model for meaning-based search |
-| `metadata.py` | Auto-fill from Open Library, MusicBrainz, TMDB, IGDB |
+| `metadata.py` | Auto-fill from Open Library, MusicBrainz, Wikipedia/Wikidata, and optionally TMDB and IGDB |
 | `duplicates.py` | Decides when two items are the same (for the add-form warning and CSV import) |
 | `autofill.py` | Fills in books' blank details from their ISBNs (used on CSV import) |
 | `web.py` + `templates/` | Flask web interface |
@@ -333,12 +333,35 @@ grid at the bottom.
 - Genre definitions live in the database, so they stay even when no item uses them.
 
 ### Auto-fill
-| Type | Source | Look up by | Setup |
-|---|---|---|---|
-| book | Open Library | ISBN or title | none |
-| music | MusicBrainz | barcode or title | optional `ENCYCLOMEDIA_CONTACT` (your email/URL, which MusicBrainz asks for) |
-| movie | TMDB | title, optionally `Title (Year)` | free key → `TMDB_API_KEY` (themoviedb.org → Settings → API) |
-| game | IGDB | title | free Twitch app → `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET` (dev.twitch.tv/console) |
+Every media type works without any setup:
+
+| Type | Source | Look up by |
+|---|---|---|
+| book | Open Library | ISBN or title |
+| music | MusicBrainz | barcode or title |
+| movie | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` |
+| game | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` |
+
+- **Movies and games from Wikipedia** come with:
+  - title, year, genres and a short summary (copied into Notes, marked "Summary from Wikipedia");
+  - the poster or cover art from the Wikipedia article;
+  - for movies: director, composer, cast (first six), runtime and US rating;
+  - for games: game studio, game designer, publisher and platforms.
+
+  Wikidata is searched first, keeping only films (or only video games), so "Dune" finds the films rather than
+  the novel. `Dune (2021)` puts the 2021 film first.
+- **Optional keys** on the **Settings** page (header link) switch to specialist databases that also cover
+  smaller releases:
+  - **TMDB** for movies: a free key from themoviedb.org → Settings → API;
+  - **IGDB** for games: a free Twitch app from dev.twitch.tv/console, giving a Client ID and Client Secret.
+
+  Keys are saved in your catalog, never shown again on the page, and also used by the command line. The
+  environment variables `TMDB_API_KEY`, `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET` still work too. Each person
+  needs their own keys, so don't build yours into copies you share.
+- Settings also shows which source each media type uses, and an **About** section crediting the data sources
+  (including the notice TMDB's terms ask for).
+- Optional: set `ENCYCLOMEDIA_CONTACT` to your email or URL. MusicBrainz and Wikimedia ask apps to identify
+  themselves, and EncycloMedia already sends its name, version and GitHub address.
 
 Movies and games can't be looked up by barcode because there's no free UPC database for them.
 

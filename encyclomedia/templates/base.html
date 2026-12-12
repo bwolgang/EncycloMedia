@@ -91,6 +91,7 @@
     <a href="{{ url_for('collections_page') }}">Collections</a>
     <a href="{{ url_for('add', type=tab) if tab in TYPE_SLUG else url_for('add') }}">Add item</a>
     <a class="wide" href="{{ url_for('export_csv', type=tab) if tab in TYPE_SLUG else url_for('export_csv') }}">Export CSV</a>
+    <a href="{{ url_for('settings_page') }}">Settings</a>
     {% if can_quit %}
     <form class="quit" method="post" action="{{ url_for('quit_app') }}"
           onsubmit="return confirm('Quit EncycloMedia? Your catalog is saved; open the app again to come back.')">

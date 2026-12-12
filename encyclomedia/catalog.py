@@ -193,6 +193,11 @@ CREATE TABLE IF NOT EXISTS item_parts (
     item_id   INTEGER UNIQUE REFERENCES items(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS item_parts_by_set ON item_parts(set_id, position);
+-- App settings, such as optional TMDB / IGDB keys entered on the Settings page.
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 -- Books whose ISBN has been looked up online, so details a lookup may not have (like a
 -- subtitle) aren't fetched again and again. A changed ISBN is looked up afresh.
 CREATE TABLE IF NOT EXISTS isbn_lookups (
@@ -1360,6 +1365,19 @@ class Catalog:
         rows = self.conn.execute("SELECT c.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id "
                                  "WHERE ci.item_id = ?", (item_id,))
         return sorted((self._collection_dict(r) for r in rows), key=lambda c: sort_name(c["name"]))
+
+    # ------------------------------------------------------------------ settings
+    def settings(self) -> dict[str, str]:
+        return {r[0]: r[1] for r in self.conn.execute("SELECT key, value FROM settings")}
+
+    def set_setting(self, key, value) -> None:
+        """Save a setting; a blank value removes it."""
+        value = str(value or "").strip()
+        if value:
+            self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
+        else:
+            self.conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+        self.conn.commit()
 
     # ------------------------------------------------------------------ ISBN lookups
     def mark_looked_up(self, item_id, isbn) -> None:

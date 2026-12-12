@@ -242,13 +242,174 @@ def test_lookup_routing(monkeypatch):
         metadata.lookup("movie", "012345678905")
 
 
-def test_missing_api_keys_give_clear_errors(monkeypatch):
-    monkeypatch.delenv("TMDB_API_KEY", raising=False)
-    monkeypatch.delenv("IGDB_CLIENT_ID", raising=False)
-    with pytest.raises(metadata.MetadataError, match="TMDB_API_KEY"):
-        metadata.lookup("movie", "Arrival")
-    with pytest.raises(metadata.MetadataError, match="IGDB_CLIENT_ID"):
-        metadata.lookup("game", "Hades")
+def _item(qid):
+    return {"snaktype": "value", "datavalue": {"type": "wikibase-entityid", "value": {"entity-type": "item", "id": qid}}}
+
+
+def _claim(snak, rank="normal"):
+    return {"mainsnak": snak, "rank": rank, "type": "statement"}
+
+
+def _time(iso):
+    return {"snaktype": "value", "datavalue": {"type": "time", "value": {"time": f"+{iso}T00:00:00Z", "precision": 11}}}
+
+
+def _qty(amount, unit):
+    return {"snaktype": "value", "datavalue": {"type": "quantity",
+            "value": {"amount": f"+{amount}", "unit": f"http://www.wikidata.org/entity/{unit}"}}}
+
+
+# Shaped like real Wikidata wbgetentities / Wikipedia page-summary responses.
+WD_ENTITIES = {
+    "Q69": {"id": "Q69", "labels": {"en": {"language": "en", "value": "Dune"}},
+            "descriptions": {"en": {"language": "en", "value": "1965 novel by Frank Herbert"}},
+            "claims": {"P31": [_claim(_item("Q7725634"))]}, "sitelinks": {"enwiki": {"title": "Dune (novel)"}}},
+    "Q1": {"id": "Q1", "labels": {"en": {"language": "en", "value": "Dune"}},
+           "descriptions": {"en": {"language": "en", "value": "1984 film by David Lynch"}},
+           "claims": {"P31": [_claim(_item("Q11424"))], "P577": [_claim(_time("1984-12-03"))],
+                      "P57": [_claim(_item("Q2"))]}, "sitelinks": {}},
+    "Q21": {"id": "Q21", "labels": {"mul": {"language": "mul", "value": "Dune"}},
+            "descriptions": {"en": {"language": "en", "value": "2021 film by Denis Villeneuve"}},
+            "claims": {"P31": [_claim(_item("Q11424"))],
+                       "P57": [_claim(_item("Q3"))], "P86": [_claim(_item("Q4"))],
+                       "P161": [_claim(_item(q)) for q in ("Q5", "Q6", "Q7")],
+                       "P136": [_claim(_item("Q8")), _claim(_item("Q9"))],
+                       "P577": [_claim(_time("2021-10-22")), _claim(_time("2021-09-03"))],
+                       "P2047": [_claim(_qty(155, "Q7727"))], "P1657": [_claim(_item("Q10"))],
+                       "P750": [_claim(_item("Q99"), rank="deprecated")]},
+            "sitelinks": {"enwiki": {"site": "enwiki", "title": "Dune (2021 film)"}}},
+    "Q30": {"id": "Q30", "labels": {},
+            "descriptions": {"en": {"language": "en", "value": "2020 roguelike video game"}},
+            "claims": {"P31": [_claim(_item("Q7889"))], "P178": [_claim(_item("Q31"))],
+                       "P123": [_claim(_item("Q31"))], "P287": [_claim(_item("Q32"))],
+                       "P400": [_claim(_item("Q33")), _claim(_item("Q34"))],
+                       "P136": [_claim(_item("Q35")), _claim(_item("Q36"))],
+                       "P577": [_claim(_time("2020-09-17")), _claim(_time("2018-12-06"), rank="preferred")]},
+            "sitelinks": {"enwiki": {"title": "Hades (video game)"}}},
+    "Q40": {"id": "Q40", "labels": {"en": {"language": "en", "value": "Hades"}},
+            "descriptions": {"en": {"language": "en", "value": "Greek god of the underworld"}},
+            "claims": {"P31": [_claim(_item("Q22989102"))]}, "sitelinks": {}},
+}
+WD_LABELS = {"Q2": "David Lynch", "Q3": "Denis Villeneuve", "Q4": "Hans Zimmer", "Q5": "Timothée Chalamet",
+             "Q6": "Rebecca Ferguson", "Q7": "Oscar Isaac", "Q8": "science fiction film", "Q9": "adventure film",
+             "Q10": "PG-13", "Q31": "Supergiant Games", "Q32": "Greg Kasavin", "Q33": "Nintendo Switch",
+             "Q34": "Microsoft Windows", "Q35": "roguelike", "Q36": "action role-playing video game"}
+WP_SUMMARIES = {
+    "Dune_(2021_film)": {"title": "Dune (2021 film)", "extract": "Dune is a 2021 American epic science fiction film.",
+                         "thumbnail": {"source": "https://upload.wikimedia.org/thumb/Dune_poster.jpg/220px.jpg"},
+                         "originalimage": {"source": "https://upload.wikimedia.org/Dune_poster.jpg"}},
+    "Hades_(video_game)": {"title": "Hades (video game)", "extract": "Hades is a roguelike action game.",
+                           "thumbnail": {"source": "https://upload.wikimedia.org/thumb/Hades_cover_art.jpg"}},
+}
+WD_SEARCH = {"dune": ["Q69", "Q1", "Q21"], "hades": ["Q40", "Q30"]}
+
+
+def fake_wikimedia(calls=None):
+    def fake_http(url, params=None, headers=None, **kw):
+        if calls is not None:
+            calls.append((url, dict(params or {})))
+        if url.startswith(metadata.WIKIPEDIA_SUMMARY):
+            from urllib.parse import unquote
+            page = unquote(url[len(metadata.WIKIPEDIA_SUMMARY):])
+            if page not in WP_SUMMARIES:
+                raise metadata.MetadataError("en.wikipedia.org returned HTTP 404")
+            return WP_SUMMARIES[page]
+        assert url == metadata.WIKIDATA_API
+        if params["action"] == "wbsearchentities":
+            return {"search": [{"id": q} for q in WD_SEARCH.get(params["search"].lower(), [])]}
+        ids = params["ids"].split("|")
+        assert params["languages"] == "en|mul"
+        if params["props"] == "labels":
+            lang = lambda q: "mul" if q == "Q5" else "en"     # some people only have a "mul" name now
+            return {"entities": {q: {"id": q, "labels": {lang(q): {"value": WD_LABELS[q]}}}
+                                 for q in ids if q in WD_LABELS}}
+        return {"entities": {q: WD_ENTITIES[q] for q in ids if q in WD_ENTITIES}}
+    return fake_http
+
+
+def test_movies_and_games_look_up_on_wikipedia_without_keys(monkeypatch):
+    for name in metadata.KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    metadata.set_keys({})
+    calls = []
+    monkeypatch.setattr(metadata, "_http", fake_wikimedia(calls))
+    assert metadata.source_for("movie") == metadata.source_for("game") == "Wikipedia"
+
+    films = metadata.lookup("movie", "Dune (2021)")
+    assert [f["year"] for f in films] == [2021, 1984]            # the novel isn't a film; 2021 first
+    dune = films[0]
+    assert dune["title"] == "Dune" and dune["source"] == "Wikipedia" and dune["creator"] == "Denis Villeneuve"
+    assert dune["genre"] == "Science fiction, Adventure"
+    assert dune["extra"]["composer"] == "Hans Zimmer" and dune["extra"]["runtime"] == "155 min"
+    assert dune["extra"]["cast"] == "Timothée Chalamet, Rebecca Ferguson, Oscar Isaac"
+    assert dune["extra"]["rating"] == "PG-13" and dune["extra"]["wikidata_id"] == "Q21"
+    assert dune["extra"]["cover_url"] == "https://upload.wikimedia.org/Dune_poster.jpg"
+    assert dune["notes"].endswith("(Summary from Wikipedia)")
+    assert films[1]["creator"] == "David Lynch" and "cover_url" not in films[1]["extra"]   # no article: still found
+    assert all("User-Agent" not in (c[1]) for c in calls)
+
+    game = metadata.lookup("game", "Hades")[0]
+    # No label at all: the article name, without "(video game)".
+    assert game["title"] == "Hades" and game["creator"] == "Supergiant Games" and game["year"] == 2018
+    assert game["genre"] == "Roguelike, Action role-playing"
+    assert game["extra"]["designer"] == "Greg Kasavin" and game["extra"]["publisher"] == "Supergiant Games"
+    assert game["extra"]["platform"] == "Nintendo Switch, Microsoft Windows"
+    assert game["extra"]["cover_url"].endswith("Hades_cover_art.jpg")
+    assert metadata.lookup("movie", "Hades") == []                # the god isn't a film
+    assert metadata._title({}, {"title": "Alien (film)"}) == "Alien"
+    assert metadata._title({}, {"title": "Halo 3 (Xbox 360 video game)"}) == "Halo 3"
+    assert metadata._title({}, {"title": "Pi (number theory)"}) == "Pi (number theory)"
+    with pytest.raises(metadata.MetadataError, match="barcode"):
+        metadata.lookup("game", "045496596439")
+
+
+def test_lookup_keys_switch_movies_to_tmdb_and_games_to_igdb(monkeypatch):
+    for name in metadata.KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    used = []
+    monkeypatch.setattr(metadata, "movie_search", lambda q, limit: used.append(("tmdb", q)) or [])
+    monkeypatch.setattr(metadata, "game_search", lambda q, limit: used.append(("igdb", q)) or [])
+    monkeypatch.setattr(metadata, "wikipedia_search", lambda t, q, limit: used.append(("wiki", t)) or [])
+    metadata.set_keys({"TMDB_API_KEY": "abc", "IGDB_CLIENT_ID": "id"})   # IGDB needs the secret too
+    metadata.lookup("movie", "Arrival")
+    metadata.lookup("game", "Hades")
+    assert used == [("tmdb", "Arrival"), ("wiki", "game")]
+    metadata.set_keys({"IGDB_CLIENT_ID": "id", "IGDB_CLIENT_SECRET": "secret", "OTHER": "x"})
+    metadata.lookup("game", "Hades")
+    metadata.lookup("movie", "Arrival")
+    assert used[-2:] == [("igdb", "Hades"), ("wiki", "movie")]
+    monkeypatch.setenv("TMDB_API_KEY", "from-env")
+    metadata.set_keys({})
+    assert metadata.source_for("movie") == "TMDB"
+    monkeypatch.delenv("TMDB_API_KEY")
+    with pytest.raises(metadata.MetadataError, match="Settings page"):
+        metadata._tmdb("/search/movie")
+
+
+def test_web_settings_page_saves_keys_without_showing_them(tmp_path, monkeypatch):
+    for name in metadata.KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    db = tmp_path / "s.db"
+    app = create_app(db)
+    app.testing = True
+    client = app.test_client()
+    page = client.get("/settings").get_data(as_text=True)
+    assert "Not set: using Wikipedia" in page and "not endorsed or certified by TMDB" in page
+    assert page.count("with facts from Wikidata") == 2           # movies and games
+    client.post("/settings", data={"TMDB_API_KEY": " secret-tmdb-key "})
+    assert Catalog(db).settings() == {"TMDB_API_KEY": "secret-tmdb-key"}
+    assert metadata.source_for("movie") == "TMDB"
+    page = client.get("/settings").get_data(as_text=True)
+    assert "secret-tmdb-key" not in page and "✓ Key saved" in page and "<b>TMDB</b>" in page
+    client.post("/settings", data={"TMDB_API_KEY": ""})             # blank keeps it
+    assert Catalog(db).settings() == {"TMDB_API_KEY": "secret-tmdb-key"}
+    # A restarted app picks the saved key up again.
+    metadata.set_keys({})
+    create_app(db)
+    assert metadata.source_for("movie") == "TMDB"
+    client.post("/settings", data={"clear_TMDB_API_KEY": "1"})
+    assert Catalog(db).settings() == {} and metadata.source_for("movie") == "Wikipedia"
+    assert 'href="/settings"' in client.get("/").get_data(as_text=True)
 
 
 # --------------------------------------------------------------------------- web

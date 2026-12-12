@@ -69,10 +69,11 @@ one. Your catalog is kept, because it lives in your home folder, not in the app.
 
 GOOD TO KNOW
 ------------
-  * Looking up details online needs an internet connection. Books (Open
-    Library) and music (MusicBrainz) work as they are. Movie and game lookups
-    need free keys from TMDB and IGDB, which most people can skip. You can
-    always type the details in yourself.
+  * Looking up details online needs an internet connection, and works for
+    everything with no setup: books (Open Library), music (MusicBrainz), and
+    movies and games (Wikipedia). If you'd like more obscure movies or games
+    covered, Settings (top of the page) explains how to add free TMDB and IGDB
+    keys. You can always type the details in yourself.
   * Search finds matches by keyword. (The "meaning-based" search in the
     developer version is left out of this app because it's very large.)
   * Only you can see your catalog: EncycloMedia only accepts connections from
