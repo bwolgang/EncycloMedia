@@ -1,10 +1,15 @@
 # Builds the double-click app for Windows, Mac (Apple Silicon and Intel) and Linux on GitHub's computers.
 #
-#   * Every push to main: runs the tests, then builds. The zips appear under the
-#     run's "Artifacts" on the repository's Actions tab.
-#   * Pushing a version tag (git tag v2.1.0 && git push origin v2.1.0) also makes a
-#     GitHub Release with the three zips attached, ready to send as a link.
+#   * Every push to main: runs the tests and builds the Windows and Linux apps. The zips appear
+#     under the run's "Artifacts" on the repository's Actions tab. To get the Mac apps without
+#     making a release, start a run by hand (below), which builds all four.
+#   * Pushing a version tag (git tag vX.Y.Z && git push origin vX.Y.Z) also makes a
+#     GitHub Release with all four zips attached, ready to send as a link.
 #   * Or start a build by hand: Actions tab > Build apps > Run workflow.
+#   * If a build says "The job was not acquired by Runner" (GitHub had no free machine of that
+#     kind, most often the Apple Silicon Macs), open the run and click Re-run jobs > Re-run failed
+#     jobs. For a version tag, the Release is published with whichever apps were built, and the
+#     re-run build adds its zip to it when it succeeds.
 name: Build apps
 
 on:
@@ -21,13 +26,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Releases (version tags) and hand-started runs build all four. Everyday pushes to main
+        # build Windows and Linux only: that still runs the tests on both, finishes sooner, and
+        # isn't held up when GitHub is short of Macs (Apple Silicon ones especially).
         # macos-latest builds for Apple Silicon (M1 and newer); macos-15-intel for Intel Macs.
         # macos-15-intel is GitHub's last Intel Mac machine, available until about August 2027.
-        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-latest]
+        os: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+              && '["windows-latest", "macos-latest", "macos-15-intel", "ubuntu-latest"]'
+              || '["windows-latest", "ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install
@@ -36,22 +46,39 @@ jobs:
         run: python -m pytest -q
       - name: Build
         run: python packaging/build.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: EncycloMedia-${{ runner.os }}-${{ runner.arch }}
           path: dist/*.zip
           if-no-files-found: error
+      # A build that's re-run after its Release already exists (e.g. an Apple Silicon build GitHub
+      # couldn't start the first time) adds its zip to that Release.
+      - name: Add to the existing release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          fi
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes whichever apps were built, even if one build failed (say GitHub had no Mac free).
+    # Re-running a failed build later adds its zip (see "Add to the existing release" above).
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v6
         with:
           path: zips
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - name: Check something was built
+        run: |
+          ls zips/*.zip > /dev/null 2>&1 || { echo "::error::No app was built, so there's nothing to release."; exit 1; }
+          ls -1 zips
+      - uses: softprops/action-gh-release@v3
         with:
           files: zips/*.zip
           generate_release_notes: true
