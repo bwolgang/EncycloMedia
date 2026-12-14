@@ -152,7 +152,7 @@
 {% block content %}
 {% set t = item.media_type %}
 <nav class="crumbs">
-  <a href="{{ url_for('index') }}">Catalog</a> ›
+  <a href="{{ url_for('browse.index') }}">Catalog</a> ›
   <a href="{{ browse_url({'type': t}) }}">{{ TYPE_TITLE[t] }}</a> ›
   {{ item.title }}
 </nav>
@@ -168,7 +168,7 @@
       <span>{{ item.title[:1] }}</span><small>{{ t }}</small>
     </div>
 
-    <form class="cover-tools" method="post" action="{{ url_for('upload_cover', item_id=item.id) }}"
+    <form class="cover-tools" method="post" action="{{ url_for('items.upload_cover', item_id=item.id) }}"
           enctype="multipart/form-data" id="coverForm">
       <label class="linkish">{{ 'Change cover' if item.extra.cover_url else 'Add a cover image' }}
         <input type="file" name="cover_file" id="quickCover" hidden
@@ -180,16 +180,16 @@
       {% endif %}
       <span class="muted drop-hint">or drop an image on the cover</span>
     </form>
-    <form id="removeCover" method="post" action="{{ url_for('remove_cover', item_id=item.id) }}"
+    <form id="removeCover" method="post" action="{{ url_for('items.remove_cover', item_id=item.id) }}"
           data-msg="Remove the cover image?" onsubmit="return confirm(this.dataset.msg)" hidden></form>
 
     <div class="actions">
-      <a class="btn primary" href="{{ url_for('edit', item_id=item.id) }}">Edit details</a>
-      <a class="btn" href="{{ url_for('add', copy=item.id) }}" title="Same details, ready to change for another edition or format">Add another copy</a>
+      <a class="btn primary" href="{{ url_for('items.edit', item_id=item.id) }}">Edit details</a>
+      <a class="btn" href="{{ url_for('items.add', copy=item.id) }}" title="Same details, ready to change for another edition or format">Add another copy</a>
       {% for name, url in links %}
         <a class="btn" href="{{ url }}" target="_blank" rel="noopener">View on {{ name }} ↗</a>
       {% endfor %}
-      <form method="post" action="{{ url_for('delete', item_id=item.id) }}"
+      <form method="post" action="{{ url_for('items.delete', item_id=item.id) }}"
             data-msg="Delete “{{ item.title }}” from your catalog?{% set linked = parts|selectattr('item')|list %}{% if linked %} Its {{ linked|length }} linked part entr{{ 'y' if linked|length == 1 else 'ies' }} ({{ linked|map(attribute='name')|join(', ') }}) will be deleted too.{% endif %} This can't be undone."
             onsubmit="return confirm(this.dataset.msg)">
         <button class="danger" type="submit">Delete</button>
@@ -200,14 +200,14 @@
   <div class="info">
     {% if holder %}
       <p class="partof"><span class="part-kind">{{ holder.part.kind }}</span>
-        <span>Part {{ holder.part.n }} of <b><a href="{{ url_for('item', item_id=holder.set.id) }}#part-{{ holder.part.id }}">{{ holder.set.title }}</a></b>.
+        <span>Part {{ holder.part.n }} of <b><a href="{{ url_for('items.item', item_id=holder.set.id) }}#part-{{ holder.part.id }}">{{ holder.set.title }}</a></b>.
         It's stored, lent and counted with the set.</span></p>
     {% endif %}
     <span class="pill t-{{ t }}">{{ t }}</span>
     <h1>{{ item.title }}</h1>
     {% if item.extra.subtitle %}<p class="subtitle">{{ item.extra.subtitle }}</p>{% endif %}
     {% if item.creator %}
-      <p class="credit">{{ CREDIT_PHRASE[t] }} <a href="{{ url_for('index', q=item.creator) }}" title="Everything by {{ item.creator }}">{{ item.creator }}</a></p>
+      <p class="credit">{{ CREDIT_PHRASE[t] }} <a href="{{ url_for('browse.index', q=item.creator) }}" title="Everything by {{ item.creator }}">{{ item.creator }}</a></p>
     {% endif %}
 
     {% if item.genres %}
@@ -225,7 +225,7 @@
             <dt>{{ name }}</dt>
             <dd>
               {% for person in people %}
-                {% if searchable %}<a href="{{ url_for('index', q=person) }}" title="Everything with {{ person }}">{{ person }}</a>{% else %}{{ person }}{% endif %}{{ ', ' if not loop.last }}
+                {% if searchable %}<a href="{{ url_for('browse.index', q=person) }}" title="Everything with {{ person }}">{{ person }}</a>{% else %}{{ person }}{% endif %}{{ ', ' if not loop.last }}
               {% endfor %}
             </dd>
           {% endfor %}
@@ -252,7 +252,7 @@
               <span class="part-n">{{ p.n }}</span>
               <div>
                 <div class="part-name"><span class="part-kind">{{ p.kind }}</span>
-                  {% if p.item %}<a href="{{ url_for('item', item_id=p.item.id) }}">{{ p.item.title }}</a>
+                  {% if p.item %}<a href="{{ url_for('items.item', item_id=p.item.id) }}">{{ p.item.title }}</a>
                   {% else %}{{ p.label or '' }}{% endif %}
                   {% if p.missing %}<span class="part-missing">Missing</span>{% endif %}</div>
                 {% if p.item and item_summary(p.item) or p.item and p.label and p.label != p.item.title or p.condition %}
@@ -265,19 +265,19 @@
                 {% endif %}
               </div>
               <div class="part-tools">
-                <form method="post" action="{{ url_for('part_move', part_id=p.id) }}"><input type="hidden" name="dir" value="up">
+                <form method="post" action="{{ url_for('sets.part_move', part_id=p.id) }}"><input type="hidden" name="dir" value="up">
                   <button type="submit" title="Move up" aria-label="Move {{ p.name }} up" {{ 'disabled' if loop.first }}>↑</button></form>
-                <form method="post" action="{{ url_for('part_move', part_id=p.id) }}"><input type="hidden" name="dir" value="down">
+                <form method="post" action="{{ url_for('sets.part_move', part_id=p.id) }}"><input type="hidden" name="dir" value="down">
                   <button type="submit" title="Move down" aria-label="Move {{ p.name }} down" {{ 'disabled' if loop.last }}>↓</button></form>
                 <button type="button" data-part-edit title="Edit this part" aria-label="Edit {{ p.name }}">Edit</button>
-                <form method="post" action="{{ url_for('part_remove', part_id=p.id) }}"
+                <form method="post" action="{{ url_for('sets.part_remove', part_id=p.id) }}"
                       data-msg="{{ ('Take “' ~ p.name ~ '” out of this set? Its entry stays in your catalog, on its own.') if p.item else ('Remove “' ~ p.name ~ '” from the contents?') }}"
                       onsubmit="return confirm(this.dataset.msg)">
                   <button type="submit" title="{{ 'Take out of the set' if p.item else 'Remove' }}" aria-label="Remove {{ p.name }}">✕</button></form>
               </div>
             </div>
             <div class="part-edit" hidden>
-              <form method="post" action="{{ url_for('part_edit', part_id=p.id) }}">
+              <form method="post" action="{{ url_for('sets.part_edit', part_id=p.id) }}">
                 <label>Kind <input name="kind" value="{{ p.kind }}" list="partKinds" required></label>
                 <label>Label <input name="label" value="{{ p.label or '' }}" placeholder="e.g. Live performance"></label>
                 <label>Condition <input name="condition" value="{{ p.condition or '' }}" placeholder="e.g. Corner creased"></label>
@@ -285,18 +285,18 @@
                 <button class="primary" type="submit">Save</button>
               </form>
               {% if p.item %}
-                <form method="post" action="{{ url_for('part_link', part_id=p.id) }}">
+                <form method="post" action="{{ url_for('sets.part_link', part_id=p.id) }}">
                   <span class="muted" style="font-size:13px">Linked to its own {{ ITEM_NOUN[p.item.media_type] }} entry.</span>
                   <button type="submit" name="unlink" value="1">Unlink (keep it as a separate entry)</button>
                 </form>
               {% else %}
-                <form method="post" action="{{ url_for('part_entry', part_id=p.id) }}">
+                <form method="post" action="{{ url_for('sets.part_entry', part_id=p.id) }}">
                   <label>Give it its own entry, for details like runtime, cast or pages
                     <select name="media_type">{% for mt in MEDIA_TYPES %}<option value="{{ mt }}" {{ 'selected' if mt == part_type_guess(p.kind, t) }}>{{ ITEM_NOUN[mt]|capitalize }} entry</option>{% endfor %}</select></label>
                   <button type="submit">Create entry</button>
                 </form>
                 {% if linkable %}
-                <form method="post" action="{{ url_for('part_link', part_id=p.id) }}">
+                <form method="post" action="{{ url_for('sets.part_link', part_id=p.id) }}">
                   <label>…or link an entry already in your catalog
                     <input name="link" list="linkable" placeholder="Start typing a title" autocomplete="off"></label>
                   <button type="submit">Link</button>
@@ -312,7 +312,7 @@
         <summary>{{ '+ Add a part' if parts else '+ Add parts: make this a box set or deluxe edition' }}</summary>
         <p class="hint">List everything that came with it: discs, books, photos, posters… A part can be a simple line,
           or have its own full entry (each film in a box set, say), which is shown inside this set rather than on its own.</p>
-        <form class="add-part" method="post" action="{{ url_for('part_add', item_id=item.id) }}">
+        <form class="add-part" method="post" action="{{ url_for('sets.part_add', item_id=item.id) }}">
           <label>Kind <input name="kind" list="partKinds" required placeholder="e.g. DVD"></label>
           <label>Label <span class="muted">optional</span> <input name="label" placeholder="e.g. Live performance"></label>
           <label>Condition <span class="muted">optional</span> <input name="condition"></label>
@@ -344,7 +344,7 @@
         <li class="{{ 'this' if c.id == item.id }}">
           <div>
             {% if c.id == item.id %}<b>{{ copy_label(c, loop.index) }}</b> <span class="this-mark">this copy</span>
-            {% else %}<b><a href="{{ url_for('item', item_id=c.id) }}">{{ copy_label(c, loop.index) }}</a></b>{% endif %}
+            {% else %}<b><a href="{{ url_for('items.item', item_id=c.id) }}">{{ copy_label(c, loop.index) }}</a></b>{% endif %}
             {% set bits = [c.extra.edition if c.extra.edition and c.extra.edition not in copy_label(c, loop.index) else None,
                            c.extra.edition_year, c.extra.label if c.media_type == 'music' else c.extra.publisher]|select|list %}
             {% if bits %}<div class="copy-sub">{{ bits|join(' · ') }}</div>{% endif %}
@@ -366,7 +366,7 @@
             <dt>{{ name }}</dt>
             <dd>
               {% if field in ('location', 'origin') %}
-                <a href="{{ url_for('index', **{field: value}) }}"
+                <a href="{{ url_for('browse.index', **{field: value}) }}"
                    title="Everything with this {{ name|lower }}">{{ value }}</a>
               {% else %}<span class="{{ 'multiline' if field == 'condition' }}">{{ value }}</span>{% endif %}
             </dd>
@@ -374,10 +374,10 @@
         </dl>
       {% elif holder %}
         <p class="muted empty-copy">Recorded on the set,
-          <a href="{{ url_for('item', item_id=holder.set.id) }}">{{ holder.set.title }}</a>. Nothing recorded there yet.</p>
+          <a href="{{ url_for('items.item', item_id=holder.set.id) }}">{{ holder.set.title }}</a>. Nothing recorded there yet.</p>
       {% else %}
         <p class="muted empty-copy">No edition, location, origin or condition recorded yet.
-          <a href="{{ url_for('edit', item_id=item.id) }}">Add them</a></p>
+          <a href="{{ url_for('items.edit', item_id=item.id) }}">Add them</a></p>
       {% endif %}
     </section>
 
@@ -387,7 +387,7 @@
         {% if holder %}
           <div class="status {{ ('overdue' if loan.overdue else 'out') if loan else 'in' }}"><span class="dot"></span>
             <div><b>{{ ('On loan to ' ~ loan.borrower ~ ', with the set') if loan else 'Available' }}</b>
-              <div class="muted">Lent as part of <a href="{{ url_for('item', item_id=holder.set.id) }}#circulation">{{ holder.set.title }}</a>.
+              <div class="muted">Lent as part of <a href="{{ url_for('items.item', item_id=holder.set.id) }}#circulation">{{ holder.set.title }}</a>.
                 Lend or return the whole set from its page.</div></div></div>
         {% elif loan %}
           <div class="status {{ 'overdue' if loan.overdue else 'out' }}">
@@ -399,7 +399,7 @@
                 {% if loan.notes %} · {{ loan.notes }}{% endif %}</div>
             </div>
           </div>
-          <form class="circ-form" method="post" action="{{ url_for('return_item', item_id=item.id) }}">
+          <form class="circ-form" method="post" action="{{ url_for('loans.return_item', item_id=item.id) }}">
             <label>Returned on <input type="date" name="returned_on" value="{{ today }}" min="{{ loan.loaned_on }}" required></label>
             <button class="primary" type="submit">Mark returned</button>
           </form>
@@ -408,7 +408,7 @@
             <div class="muted">{{ 'In your collection' ~ (', ' ~ item.extra.location if item.extra.location else '') }}</div></div></div>
           <details class="lend" {{ 'open' if not loan_history }}>
             <summary>Lend it out</summary>
-            <form class="circ-form" method="post" action="{{ url_for('lend', item_id=item.id) }}">
+            <form class="circ-form" method="post" action="{{ url_for('loans.lend', item_id=item.id) }}">
               <label>Borrower <input name="borrower" list="borrowerList" required autocomplete="off" placeholder="Who's borrowing it?"></label>
               <label>Lent on <input type="date" name="loaned_on" value="{{ today }}" required></label>
               <label>Due back <span class="hint">optional</span> <input type="date" name="due_on" min="{{ today }}"></label>
@@ -431,7 +431,7 @@
                     {% else %}{{ nice_date(l.returned_on) }}{% endif %}</td>
                 <td class="num">{{ l.days }}</td>
                 <td class="num">
-                  <form method="post" action="{{ url_for('delete_loan', loan_id=l.id) }}"
+                  <form method="post" action="{{ url_for('loans.delete_loan', loan_id=l.id) }}"
                         data-msg="Delete this loan record ({{ l.borrower }}, {{ nice_date(l.loaned_on) }})?"
                         onsubmit="return confirm(this.dataset.msg)">
                     <button class="linkish" type="submit" title="Delete this record">✕</button>
@@ -450,11 +450,11 @@
       <h2>Collections</h2>
       {% if in_collections %}
         <div class="people">
-          {% for c in in_collections %}<a class="chip" href="{{ url_for('collection_page', collection_id=c.id) }}#item-{{ item.id }}">{{ c.name }}</a>{% endfor %}
+          {% for c in in_collections %}<a class="chip" href="{{ url_for('collections.collection_page', collection_id=c.id) }}#item-{{ item.id }}">{{ c.name }}</a>{% endfor %}
         </div>
       {% endif %}
       {% set others = all_collections|rejectattr('id', 'in', in_collections|map(attribute='id')|list)|list %}
-      <form class="collect" method="post" action="{{ url_for('collect_item', item_id=item.id) }}">
+      <form class="collect" method="post" action="{{ url_for('collections.collect_item', item_id=item.id) }}">
         {% if others %}
           <select name="collection_id" aria-label="Collection"
                   onchange="this.form.new_name.hidden = this.value !== 'new'; if (this.value === 'new') this.form.new_name.focus()">
@@ -475,7 +475,7 @@
         <h2>Cast</h2>
         <div class="people">
           {% for person in split_list(item.extra.cast, ',') %}
-            <a class="chip" href="{{ url_for('index', q=person) }}" title="Search your catalog for {{ person }}">{{ person }}</a>
+            <a class="chip" href="{{ url_for('browse.index', q=person) }}" title="Search your catalog for {{ person }}">{{ person }}</a>
           {% endfor %}
         </div>
       </section>
@@ -494,7 +494,7 @@
       <section>
         <h2>Tags</h2>
         <div class="people">
-          {% for tag in split_list(item.tags, ',') %}<a class="chip" href="{{ url_for('index', q=tag) }}">{{ tag }}</a>{% endfor %}
+          {% for tag in split_list(item.tags, ',') %}<a class="chip" href="{{ url_for('browse.index', q=tag) }}">{{ tag }}</a>{% endfor %}
         </div>
       </section>
     {% endif %}
@@ -517,7 +517,7 @@
   <h2>More like this</h2>
   <div class="rel-grid">
     {% for r in related %}
-      <a class="rel" href="{{ url_for('item', item_id=r.id) }}">
+      <a class="rel" href="{{ url_for('items.item', item_id=r.id) }}">
         {% if r.extra.cover_url %}<img class="thumb" src="{{ r.extra.cover_url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">
         {% else %}<div class="thumb">{{ r.title[:1] }}</div>{% endif %}
         <span>

@@ -43,14 +43,14 @@
     {% if it.extra.cover_url %}<img class="cover" src="{{ it.extra.cover_url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">
     {% else %}<div class="cover"></div>{% endif %}
     <div>
-      <b><a href="{{ url_for('item', item_id=it.id) }}#circulation">{{ it.title }}</a></b>
+      <b><a href="{{ url_for('items.item', item_id=it.id) }}#circulation">{{ it.title }}</a></b>
       <div class="sub"><span class="pill t-{{ it.media_type }}" style="font-size:10px">{{ it.media_type }}</span>
         {{ it.creator or '' }}</div>
       <div class="who">{{ l.borrower }} · since {{ nice_date(l.loaned_on) }} ({{ l.days }} day{{ '' if l.days == 1 else 's' }})
         {% if l.due_on %}· <span class="{{ 'late' if l.overdue }}">{{ 'was due' if l.overdue else 'due' }} {{ nice_date(l.due_on) }}</span>{% endif %}</div>
     </div>
-    <form method="post" action="{{ url_for('return_item', item_id=it.id) }}">
-      <input type="hidden" name="next" value="{{ url_for('loans_page') }}">
+    <form method="post" action="{{ url_for('loans.return_item', item_id=it.id) }}">
+      <input type="hidden" name="next" value="{{ url_for('loans.loans_page') }}">
       <input type="date" name="returned_on" value="{{ today }}" min="{{ l.loaned_on }}" aria-label="Returned on" required>
       <button class="primary" type="submit">Returned</button>
     </form>
@@ -69,7 +69,7 @@
     {% if it.extra.cover_url %}<img class="cover" src="{{ it.extra.cover_url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">
     {% else %}<div class="cover"></div>{% endif %}
     <div>
-      <b><a href="{{ url_for('item', item_id=it.id) }}#circulation">{{ it.title }}</a></b>
+      <b><a href="{{ url_for('items.item', item_id=it.id) }}#circulation">{{ it.title }}</a></b>
       <div class="who">{{ l.borrower }} · {{ nice_date(l.loaned_on) }} → {{ nice_date(l.returned_on) }}
         ({{ l.days }} day{{ '' if l.days == 1 else 's' }})</div>
     </div>

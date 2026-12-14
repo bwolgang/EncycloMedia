@@ -68,6 +68,7 @@ def main(argv=None):
         port = _free_port()
 
     from werkzeug.serving import make_server
+
     from . import semantic
     from .web import create_app
 

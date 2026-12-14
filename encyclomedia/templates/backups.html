@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Backups · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0 0 4px; }
+  .intro { font-size: 14px; margin: 0 0 22px; max-width: 700px; }
+  section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 18px; }
+  section.panel h2 { font-size: 17px; margin: 0 0 4px; }
+  section.panel > p { font-size: 14px; color: var(--muted); margin: 0 0 12px; max-width: 720px; }
+  .now { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .now form { margin: 0; }
+  .status { font-size: 14px; }
+  .status b.ok { color: var(--ok); }
+  .status b.warn { color: #a86a00; }
+  table.backups { border-collapse: collapse; width: 100%; font-size: 14px; }
+  table.backups th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 10px 6px 0;
+                     border-bottom: 1px solid var(--line); }
+  table.backups td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.backups tr:last-child td { border-bottom: 0; }
+  table.backups .when b { display: block; }
+  table.backups .when span, table.backups .num { color: var(--muted); font-size: 13px; }
+  .kind { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--chip);
+          white-space: nowrap; }
+  .kind.manual { border-color: var(--ok); color: var(--ok); background: transparent; }
+  .kind.before-restore { border-color: #c98a1b; color: #7a5208; background: #fdf6e7; }
+  .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+  .row-actions form { margin: 0; }
+  .row-actions .btn, .row-actions button { padding: 4px 10px; font-size: 13px; }
+  .empty { color: var(--muted); font-size: 14px; }
+  .opts { display: grid; gap: 12px; max-width: 720px; }
+  .opts label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+  .opts label.check input { width: auto; margin-top: 3px; }
+  .opts .hint { font-size: 13px; color: var(--muted); }
+  .opts .folder { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .opts code, .where code { font-size: 12px; background: var(--chip); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  .opts .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+  .restore-file { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .restore-file input[type=file] { width: auto; }
+  .where { font-size: 13px; color: var(--muted); margin-top: 10px; }
+  @media (max-width: 700px) { table.backups .num, table.backups th.num { display: none; } }
+</style>
+{% endblock %}
+{% block content %}
+<h1>Backups</h1>
+<p class="intro muted">A backup is one zip file holding your whole catalog: every item, loan, collection, set and
+  genre, your settings, and the cover images you uploaded. Restore one to get your catalog back exactly as it was.</p>
+
+{% set latest = backups[0] if backups else None %}
+<section class="panel">
+  <div class="now">
+    <form method="post" action="{{ url_for('backups.backup_now') }}"><button type="submit" class="primary">Back up now</button></form>
+    <div class="status">
+      {% if latest %}
+        {% set age = describe_age(latest.created) %}
+        Last backup: <b class="{{ 'ok' if age in ('today', 'yesterday') else 'warn' }}">{{ age }}</b>,
+        {{ latest.created.strftime('%b %d, %Y') }} at {{ latest.created.strftime('%I:%M %p').lstrip('0') }}
+      {% else %}
+        <b class="warn">No backups yet.</b>
+      {% endif %}
+      {% if auto_on %}<span class="muted">· An automatic backup is made each day you open EncycloMedia.</span>{% endif %}
+    </div>
+  </div>
+  <p class="where">Backups are saved in <code>{{ folder }}</code></p>
+</section>
+
+<section class="panel" id="list">
+  <h2>Your backups</h2>
+  <p>The newest {{ auto_keep }} automatic backups are kept. Backups you make yourself are kept until you delete them.
+    Restoring first backs up your catalog as it is now, so a restore can be undone too.</p>
+  {% if backups %}
+  <table class="backups">
+    <tr><th>Made</th><th></th><th class="num">Items</th><th class="num">Size</th><th></th></tr>
+    {% for b in backups %}
+    <tr>
+      <td class="when"><b>{{ b.created.strftime('%b %d, %Y') }}</b><span>{{ b.created.strftime('%I:%M %p').lstrip('0') }} · {{ describe_age(b.created) }}</span></td>
+      <td><span class="kind {{ b.kind }}">{{ b.kind_label }}</span></td>
+      <td class="num">{{ b['items'] if b['items'] is not none else '?' }}</td>
+      <td class="num">{{ '%.1f MB'|format(b.size / 1048576) if b.size >= 104858 else '%d KB'|format((b.size / 1024)|round(0, 'ceil')) }}</td>
+      <td><div class="row-actions">
+        <a class="btn" href="{{ url_for('backups.download', name=b.name) }}" title="Save a copy somewhere safe">Download</a>
+        <form method="post" action="{{ url_for('backups.restore', name=b.name) }}"
+              onsubmit="return confirm('Replace your catalog with this backup from {{ b.created.strftime('%b %d, %Y') }}?\n\nYour catalog as it is now is backed up first, so you can undo this.')">
+          <button type="submit">Restore</button></form>
+        <form method="post" action="{{ url_for('backups.delete', name=b.name) }}"
+              onsubmit="return confirm('Delete this backup? This can\'t be undone.')">
+          <button type="submit" class="danger" title="Delete this backup">Delete</button></form>
+      </div></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="empty">No backups in this folder yet. Click Back up now to make one.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Restore from a file</h2>
+  <p>Use a backup you downloaded, or one copied from another computer, to move your catalog there.</p>
+  <form method="post" action="{{ url_for('backups.restore_upload') }}" enctype="multipart/form-data" class="restore-file"
+        onsubmit="return confirm('Replace your catalog with the one in this file?\n\nYour catalog as it is now is backed up first, so you can undo this.')">
+    <input type="file" name="backup_file" accept=".zip,application/zip" required>
+    <button type="submit">Restore</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Backup options</h2>
+  <p>A backup on the same drive as your catalog won't survive that drive failing. For real safety, choose a folder
+    that's copied somewhere else: one inside OneDrive, Dropbox, iCloud Drive or Google Drive, or on a USB drive.</p>
+  <form method="post" action="{{ url_for('backups.save_settings') }}" class="opts">
+    <label class="check"><input type="checkbox" name="auto_backup" value="on" {{ 'checked' if auto_on }}>
+      <span>Back up automatically each day I open EncycloMedia<br>
+        <span class="hint">Keeps the newest {{ auto_keep }}. If this is off, you'll see a reminder when your last
+          backup is more than two weeks old.</span></span></label>
+    <label class="folder">Backup folder
+      <input name="backup_dir" value="{{ chosen }}" placeholder="{{ default_folder }}" autocomplete="off" spellcheck="false">
+      <span class="hint">The full path of a folder, e.g. <code>C:\Users\you\OneDrive\EncycloMedia backups</code> or
+        <code>/Users/you/Library/Mobile Documents/com~apple~CloudDocs/EncycloMedia backups</code>. Leave it blank for the
+        folder next to your catalog. Backups already made stay where they are.</span></label>
+    <div class="buttons">
+      <button type="submit">Save options</button>
+      {% if chosen %}<button type="submit" name="use_default" value="1">Use the folder next to my catalog</button>{% endif %}
+    </div>
+  </form>
+</section>
+{% endblock %}

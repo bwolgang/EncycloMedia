@@ -77,7 +77,10 @@ Use a new number for every release rather than moving an old tag. For a small fi
 | `metadata.py` | Auto-fill from Open Library, MusicBrainz, Wikipedia/Wikidata, and optionally TMDB and IGDB |
 | `duplicates.py` | Decides when two items are the same (for the add-form warning and CSV import) |
 | `autofill.py` | Fills in books' blank details from their ISBNs (used on CSV import) |
-| `web.py` + `templates/` | Flask web interface |
+| `web.py` | Builds the Flask web app and registers the pages |
+| `views/` | The web pages, one Flask Blueprint per area: `browse`, `items`, `sets`, `loans`, `collections`, `genres`, `data`, `backups`, `settings`, `api`; helpers they share are in `views/common.py` |
+| `templates/`, `static/` | The pages' HTML, and the barcode scanner (`static/scanner.js`, plus the ZXing library in `static/vendor/`) |
+| `backup.py` | Backups: making, listing, pruning and restoring them |
 | `__main__.py` | Command line interface |
 | `app.py` | Double-click launcher: starts the web interface and opens the browser |
 | `packaging/` | Builds the app for sharing (PyInstaller recipe, build scripts, icon, START HERE.txt) |
@@ -85,7 +88,8 @@ Use a new number for every release rather than moving an old tag. For a small fi
 ### Getting around
 The header has two buttons on the right:
 - **Add item** (white + in a green circle) opens the add form, starting on the media type of the page you're on.
-- **☰ (menu)** holds Genres, Artists, Loans, Collections, Export CSV and Settings, plus Quit in the packaged app.
+- **☰ (menu)** holds Genres, Artists, Loans, Collections, Export CSV, Backups and Settings, plus Quit in the
+  packaged app.
   On a media type's page, Export CSV exports just that type, e.g. "Export CSV (Games)". The page you're on is
   marked with a dot, and the menu closes when you pick something, click elsewhere or press Esc.
 
@@ -231,6 +235,25 @@ edition, location, condition and loans.
   is or who has it. The other copies aren't repeated under More like this.
 - Parts of a box set aren't counted as copies of anything; they stay inside the set's card.
 
+### Backups
+Your whole catalog fits in one backup file: a zip holding every item, loan, collection, set and genre, your
+settings, and the cover images you uploaded. Open **☰ → Backups**.
+
+- **Automatic backups:** one is made each day you open EncycloMedia, and the newest 10 are kept.
+- **Back up now** makes one yourself. Those are kept until you delete them.
+- **Download** saves a copy anywhere you like. **Restore** puts your catalog back the way it was in that backup.
+  Your catalog as it is just before is backed up first ("Before a restore"), so a restore can be undone too.
+- **Restore from a file** uses a backup from somewhere else. This is also how you move your catalog to a new
+  computer: download a backup on the old one, then restore it on the new one.
+- **Backup folder:** backups go in a folder next to your catalog (`~/.encyclomedia_backups`) unless you
+  choose another one. A backup on the same drive won't survive that drive failing, so for real safety pick a folder
+  inside OneDrive, Dropbox, iCloud Drive or Google Drive, or on a USB drive.
+- If automatic backups are turned off (or failing, say because a USB drive isn't plugged in), a reminder appears
+  at the top of every page once your last backup is more than two weeks old.
+- A backup made by a newer version of EncycloMedia can't be restored by an older one: update first.
+- Command line: `backup` (add `--to FOLDER` for somewhere else), `backups` to list them, and
+  `restore FILE` (a path, or the name of a backup in the backup folder).
+
 ### Credits
 Each media type has its own credit fields. The main credit is shown first:
 
@@ -372,9 +395,26 @@ Every media type works without any setup:
 |---|---|---|
 | book | Open Library | ISBN or title |
 | music | MusicBrainz | barcode or title |
-| movie | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` |
-| game | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` |
+| movie | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)`, or barcode (see Scanning barcodes) |
+| game | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)`, or barcode |
 
+- **Scanning barcodes:** **Scan a barcode** in the auto-fill panel opens your camera. Hold the barcode inside
+  the box and it's read in about a second (with a beep). The code goes into the item's ISBN, barcode or UPC field
+  and is looked up, and if there's exactly one match the form fills itself in.
+  - **Books:** the barcode on the back of a book is its ISBN (starting 978 or 979), so scanning one switches the
+    form to Book whatever was selected.
+  - **Movies and games** (and albums MusicBrainz doesn't know by barcode): there's no free barcode database for
+    these, so the code is looked up on [UPCitemdb](https://www.upcitemdb.com/), which gives a product name like
+    "Dune (Blu-ray + Digital)". Format words and platforms are trimmed off, and the rest ("Dune") is searched as
+    a title. The format (Blu-ray) or platform (Nintendo Switch) found in the name is filled in too. UPCitemdb's
+    free lookup allows about 100 a day. If its product name doesn't find a match, it's put in the search box for
+    you to adjust.
+  - **Cataloging a shelf:** after a scan, tick **Scan the next one after saving**. Saving then takes you straight
+    back to the add form with the camera open, ready for the next item. If you already own the item, the duplicate
+    warning tells you.
+  - **No webcam?** **Use a photo** reads the barcode from a picture instead (on a phone, it opens the camera app).
+  - The browser asks once for permission to use the camera. Chrome and Edge on a Mac or Android read barcodes
+    with their built-in detector; other browsers use the bundled ZXing library. Both work offline.
 - **Music:**
   - **By title**, the results are *albums*, one per album rather than every pressing: full-length albums
     first, then the most widely released (so "Aja" puts Steely Dan's Aja first).
@@ -488,6 +528,9 @@ python -m encyclomedia import collection.csv                 # add --no-autofill
 python -m encyclomedia autofill                              # fill in books that have an ISBN
 python -m encyclomedia export collection.csv
 python -m encyclomedia export books.csv --type book
+python -m encyclomedia backup                                # or: backup --to "D:\Backups"
+python -m encyclomedia backups                               # list them, newest first
+python -m encyclomedia restore EncycloMedia-backup-2026-12-14_090000-auto.zip
 python -m encyclomedia reindex
 python -m encyclomedia serve --port 8000
 ```
@@ -500,4 +543,12 @@ CSV columns: `media_type`, `title`, plus any core or type-specific field (`isbn`
 python -m pytest -q
 ```
 
-The tests use a fake embedder and canned API responses, so they run offline.
+The tests use a fake embedder and canned API responses, so they run offline. One test runs the barcode
+scanner's check-digit code in Node.js, and is skipped if Node isn't installed.
+
+To check the code for unused or undefined names and import order (settings are in `pyproject.toml`):
+
+```bash
+pip install ruff
+ruff check encyclomedia
+```

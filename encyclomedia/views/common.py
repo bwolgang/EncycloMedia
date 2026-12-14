@@ -1,0 +1,255 @@
+"""
+Shared by the web pages: the per-request catalog, form helpers, and the small functions
+that templates use (labels, browse URLs, dates...).
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+from urllib.parse import quote_plus
+
+from flask import current_app, flash, g, request, url_for
+
+from .. import covers
+from ..catalog import (
+    COPY_FIELDS,
+    COPY_LABELS,
+    CORE_FIELDS,
+    CREATOR_LABEL,
+    CREDIT_FIELDS,
+    CREDIT_LABELS,
+    EXTRA_FIELDS,
+    MEDIA_TYPES,
+    YEAR_LABEL,
+    Catalog,
+    genre_key,
+    name_key,
+    split_names,
+)
+
+FIELD_LABELS = {"isbn": "ISBN", "upc": "UPC", "edition_year": "Edition year (your copy)", "cover_url": "Cover image URL", "tracklist": "Track list",
+                "discs": "Discs", "players": "Players"}
+
+
+def label(field: str) -> str:
+    return (FIELD_LABELS.get(field) or CREDIT_LABELS.get(field) or COPY_LABELS.get(field)
+            or field.replace("_", " ").capitalize())
+
+
+# How each type credits its creator on the details page ("Directed by Denis Villeneuve").
+CREDIT_PHRASE = {"book": "by", "music": "by", "movie": "Directed by", "game": "Developed by"}
+
+# Fields that get their own section on the details page rather than a table row.
+LIST_FIELDS = {"tracklist": ";", "cast": ","}
+HIDDEN_FIELDS = {"cover_url", "subtitle"}  # the cover and subtitle have their own places
+
+
+def detail_rows(item: dict) -> list[tuple[str, str]]:
+    """(label, value) rows for the details table, in a sensible order, skipping blanks."""
+    rows = []
+    if item.get("year"):
+        rows.append((YEAR_LABEL[item["media_type"]], str(item["year"])))
+    credits = CREDIT_FIELDS.get(item["media_type"], ())
+    for field in EXTRA_FIELDS.get(item["media_type"], ()):
+        value = item["extra"].get(field)
+        if value not in (None, "") and field not in LIST_FIELDS and field not in HIDDEN_FIELDS \
+                and field not in credits:
+            rows.append((label(field), str(value)))
+    if item.get("format"):
+        rows.append(("Format", item["format"]))
+    return rows
+
+
+def credit_rows(item: dict) -> list[tuple[str, list[str], bool]]:
+    """(label, names, searchable) for the details page's Credits section, main credit first.
+    People are links that search the catalog; a record label is shown as plain text."""
+    t = item["media_type"]
+    rows = []
+    if item.get("creator"):
+        rows.append((CREATOR_LABEL[t], split_names(item["creator"]), True))
+    for field in CREDIT_FIELDS.get(t, ()):
+        names = split_names(item["extra"].get(field))
+        if names:
+            rows.append((CREDIT_LABELS[field], names, field != "label"))
+    return rows
+
+
+def copy_rows(item: dict) -> list[tuple[str, str, str]]:
+    """(field, label, value) for the filled-in "Your copy" fields."""
+    return [(f, COPY_LABELS[f], str(item["extra"][f])) for f in COPY_FIELDS
+            if item["extra"].get(f) not in (None, "")]
+
+
+# Each media type has its own page: /books, /music, /movies, /games.
+TYPE_SLUG = {"book": "books", "music": "music", "movie": "movies", "game": "games"}
+SLUG_TYPE = {slug: t for t, slug in TYPE_SLUG.items()}
+TYPE_TITLE = {"book": "Books", "music": "Music", "movie": "Movies", "game": "Games"}
+ITEM_NOUN = {"book": "book", "music": "album", "movie": "movie", "game": "game"}
+
+
+def part_type_guess(kind, default) -> str:
+    """What kind of entry a part probably is: a DVD is a movie, a booklet a book..."""
+    k = str(kind or "").casefold()
+    for words, media_type in ((("dvd", "blu-ray", "bluray", "vhs", "laserdisc", "film"), "movie"),
+                              (("cd", "vinyl", "lp", "cassette", "record", "sacd"), "music"),
+                              (("book", "comic", "novel", "zine"), "book"),
+                              (("game", "cartridge", "cart"), "game")):
+        if any(w in k for w in words):
+            return media_type
+    return default
+
+
+def browse_url(params: dict, drop=None, **overrides) -> str:
+    """URL of a browse page with the given filters, leaving out blank ones and `drop`.
+    A `type` filter goes to that type's own page (/books?genre=...), otherwise to All.
+    A list value (several genres) becomes a repeated parameter: ?genre=Rock&genre=Jazz."""
+    clean = {}
+    for k, v in {**params, **overrides}.items():
+        if k == drop:
+            continue
+        if isinstance(v, (list, tuple)):
+            v = [x for x in v if x]
+        if v:
+            clean[k] = v
+    params = clean
+    media_type = params.pop("type", None)
+    if isinstance(media_type, list):
+        media_type = media_type[0]
+    if params.get("match") and len(params.get("genre") or []) < 2:
+        params.pop("match")  # "match all" only means something with two or more genres
+    if media_type in TYPE_SLUG:
+        return url_for("browse.media_page", kind=TYPE_SLUG[media_type], **params)
+    return url_for("browse.index", **params)
+
+
+def genre_toggle_url(params: dict, genre: str) -> str:
+    """The same browse page with `genre` added to the selected genres, or removed if
+    it's already selected. Used by the genre chips."""
+    selected = list(params.get("genre") or [])
+    if genre_key(genre) in {genre_key(g) for g in selected}:
+        selected = [g for g in selected if genre_key(g) != genre_key(genre)]
+    else:
+        selected.append(genre)
+    return browse_url({**params, "genre": selected})
+
+
+def sort_options(media_type) -> list[tuple[str, str]]:
+    """(value, label) choices for the sort menu on a browse page."""
+    who = CREATOR_LABEL[media_type] if media_type else "Creator"
+    opts = [("title", "Title"), ("creator", who), ("newest", "Year (newest)"),
+            ("oldest", "Year (oldest)"), ("added", "Recently added")]
+    return opts if media_type else [("type", "Media type"), *opts]
+
+
+def copy_label(item: dict, n: int = 0) -> str:
+    """What tells one copy from another: 'Vinyl', 'CD · Deluxe edition', or 'Copy 2'."""
+    extra = item.get("extra") or {}
+    bits = [item.get("format"), extra.get("platform"), extra.get("edition")]
+    return " · ".join(str(b) for b in bits if b) or (f"Copy {n}" if n else "Copy")
+
+
+def item_summary(item: dict) -> str:
+    """'The Beatles · 1969 · vinyl · Record shelf': enough to tell copies apart."""
+    extra = item.get("extra") or {}
+    bits = [item.get("creator"), item.get("year"), item.get("format"), extra.get("platform"),
+            extra.get("edition"), extra.get("location")]
+    return " · ".join(str(b) for b in bits if b)
+
+
+def short_list(names, limit=4) -> str:
+    shown = ", ".join(names[:limit])
+    return shown + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def nice_date(iso) -> str:
+    """'2026-11-10' -> 'Nov 10, 2026'."""
+    if not iso:
+        return ""
+    d = date.fromisoformat(str(iso)[:10])
+    return f"{d:%b} {d.day}, {d.year}"
+
+
+def split_list(value, sep) -> list[str]:
+    return [part.strip() for part in re.split(rf"\s*{re.escape(sep)}\s*|\n", str(value or "")) if part.strip()]
+
+
+def external_links(item: dict) -> list[tuple[str, str]]:
+    """Where to read more about this item online."""
+    title = item["title"]
+    who = item.get("creator") or ""
+    t = item["media_type"]
+    if t == "book":
+        isbn = re.sub(r"[^0-9Xx]", "", str(item["extra"].get("isbn") or ""))
+        return [("Open Library", f"https://openlibrary.org/isbn/{isbn}" if isbn
+                 else f"https://openlibrary.org/search?q={quote_plus(f'{title} {who}'.strip())}")]
+    if t == "music":
+        return [("MusicBrainz", f"https://musicbrainz.org/search?type=release&query={quote_plus(f'{title} {who}'.strip())}")]
+    if t == "movie":
+        query = f"{title} y:{item['year']}" if item.get("year") else title
+        return [("TMDB", f"https://www.themoviedb.org/search/movie?query={quote_plus(query)}")]
+    if t == "game":
+        return [("IGDB", f"https://www.igdb.com/search?type=1&q={quote_plus(title)}")]
+    return []
+
+
+
+
+def catalog() -> Catalog:
+    """The catalog for this request: one SQLite connection per request (closed when the request
+    ends), sharing the app's embedder, which is expensive to load."""
+    if "catalog" not in g:
+        g.catalog = Catalog(current_app.config["DB_PATH"], embedder=current_app.extensions.get("embedder"))
+    return g.catalog
+
+
+def genre_context():
+    """Genre lists for the item form: all of them (to reuse existing spellings)
+    and per media type (for the autocomplete suggestions)."""
+    cat = catalog()
+    return {"all_genres": cat.genres(),
+            "genres_by_type": {t: [x["name"] for x in cat.genres(t)] for t in MEDIA_TYPES},
+            # Autocomplete for places you've already used, so "Shelf A2" stays one spelling.
+            "locations": [v["name"] for v in cat.copy_values("location")],
+            "origins": [v["name"] for v in cat.copy_values("origin")]}
+
+
+def apply_cover_upload(item_id) -> bool:
+    """Save an uploaded cover from the request, if any. Returns False (and flashes why) on a bad file."""
+    upload = request.files.get("cover_file")
+    if not upload or not upload.filename:
+        return True
+    try:
+        catalog().set_cover_image(item_id, upload.read())
+        return True
+    except covers.CoverError as e:
+        flash(f"The cover wasn't saved: {e}", "error")
+        return False
+
+
+def save_file_under(cat, media_type, creator, previous_creator=None):
+    """Store the form's File-under name for this creator (shared by all their items).
+    A blank box clears the setting only when editing the same creator, so adding
+    another album by an artist never undoes how they're already filed."""
+    if "file_under" not in request.form or not (creator or "").strip():
+        return
+    value = request.form.get("file_under", "").strip()
+    same_creator = previous_creator is not None and name_key(previous_creator) == name_key(creator)
+    if value or same_creator:
+        cat.set_file_under(creator, value, media_type)
+
+
+def file_under_context(cat, item):
+    creator, media_type = item.get("creator") or "", item.get("media_type") or "book"
+    return {"file_under": cat.file_under_setting(creator) or "" if creator else "",
+            "file_under_auto": cat.automatic_file_under(creator, media_type) if creator else ""}
+
+
+def form_to_item():
+    f = request.form
+    media_type = f.get("media_type", "")
+    core = {k: f.get(k, "") for k in CORE_FIELDS}
+    extra = {k: f.get(f"extra__{k}", "") for k in EXTRA_FIELDS.get(media_type, ())}
+    extra["cover_url"] = f.get("cover_url", "")
+    for k in COPY_FIELDS:
+        extra[k] = f.get(f"extra__{k}", "")
+    return media_type, core, extra

@@ -66,7 +66,7 @@
 {% if not artists %}
   <div class="empty">
     <p>No artists yet. Add some music and they'll appear here.</p>
-    <a class="btn primary" href="{{ url_for('add', type='music') }}">Add an album</a>
+    <a class="btn primary" href="{{ url_for('items.add', type='music') }}">Add an album</a>
   </div>
 {% else %}
 <form method="post" id="artistsForm">

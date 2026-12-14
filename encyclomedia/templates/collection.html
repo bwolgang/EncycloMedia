@@ -65,7 +65,7 @@
 </style>
 {% endblock %}
 {% block content %}
-<nav class="crumbs"><a href="{{ url_for('collections_page') }}">Collections</a> › {{ col.name }}</nav>
+<nav class="crumbs"><a href="{{ url_for('collections.collections_page') }}">Collections</a> › {{ col.name }}</nav>
 <div class="head">
   <div>
     <h1>{{ col.name }}</h1>
@@ -78,7 +78,7 @@
   </div>
   <details class="manage" id="edit">
     <summary>Edit details</summary>
-    <form method="post" action="{{ url_for('collection_edit', collection_id=col.id) }}">
+    <form method="post" action="{{ url_for('collections.collection_edit', collection_id=col.id) }}">
       <label>Name <input name="name" value="{{ col.name }}" required></label>
       <label>Description
         <textarea name="description" rows="3" placeholder="What's this collection about?">{{ col.description or '' }}</textarea></label>
@@ -88,7 +88,7 @@
       <datalist id="collectionTags">{% for t in all_tags %}<option value="{{ t }}">{% endfor %}</datalist>
       <button class="primary" type="submit">Save</button>
     </form>
-    <form class="danger-zone" method="post" action="{{ url_for('collection_delete', collection_id=col.id) }}"
+    <form class="danger-zone" method="post" action="{{ url_for('collections.collection_delete', collection_id=col.id) }}"
           data-msg="Delete the collection “{{ col.name }}”? The items stay in your catalog."
           onsubmit="return confirm(this.dataset.msg)">
       <button class="danger" type="submit">Delete collection</button>
@@ -101,7 +101,7 @@
   {% if col.tags %}
   <div class="facet">
     <span class="facet-label">Tags</span>
-    {% for t in col.tags %}<a class="chip tag" href="{{ url_for('collections_page', tag=t) }}"
+    {% for t in col.tags %}<a class="chip tag" href="{{ url_for('collections.collections_page', tag=t) }}"
        title="All collections tagged {{ t }}">#{{ t }}</a>{% endfor %}
   </div>
   {% endif %}
@@ -111,7 +111,7 @@
     {% for g in genres %}
       {% set on = genre and g.name|lower == genre|lower %}
       <a class="chip {{ 'active' if on }}" title="{{ 'Show all items' if on else 'Show only ' ~ g.name }}"
-         href="{{ url_for('collection_page', collection_id=col.id) if on else url_for('collection_page', collection_id=col.id, genre=g.name) }}">
+         href="{{ url_for('collections.collection_page', collection_id=col.id) if on else url_for('collections.collection_page', collection_id=col.id, genre=g.name) }}">
         {{ g.name }} <span class="count">{{ g.count }}</span>{% if on %} ✕{% endif %}</a>
     {% endfor %}
   </div>
@@ -123,7 +123,7 @@
   <div>
     {% if genre %}
       <p class="filtering">Showing the {{ shown|length }} item{{ '' if shown|length == 1 else 's' }} in <b>{{ genre }}</b>.
-        <a href="{{ url_for('collection_page', collection_id=col.id) }}">Show all</a></p>
+        <a href="{{ url_for('collections.collection_page', collection_id=col.id) }}">Show all</a></p>
     {% endif %}
     {% if not col['items'] %}
       <p class="empty">This collection is empty. Use “Add to this collection” to find items, or add one from any
@@ -141,19 +141,19 @@
             {% if it.extra.cover_url %}<img class="cover" src="{{ it.extra.cover_url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">
             {% else %}<span class="cover"></span>{% endif %}
             <div>
-              <b><a href="{{ url_for('item', item_id=it.id) }}">{{ it.title }}</a></b>
+              <b><a href="{{ url_for('items.item', item_id=it.id) }}">{{ it.title }}</a></b>
               <div class="sub">{{ item_summary(it) }}</div>
             </div>
             <div class="tools">
-              <form method="post" action="{{ url_for('collection_move', collection_id=col.id) }}">
+              <form method="post" action="{{ url_for('collections.collection_move', collection_id=col.id) }}">
                 <input type="hidden" name="item_id" value="{{ it.id }}"><input type="hidden" name="dir" value="up">
                 <button type="submit" title="Move up" aria-label="Move {{ it.title }} up" {{ 'disabled' if loop.first }}>↑</button>
               </form>
-              <form method="post" action="{{ url_for('collection_move', collection_id=col.id) }}">
+              <form method="post" action="{{ url_for('collections.collection_move', collection_id=col.id) }}">
                 <input type="hidden" name="item_id" value="{{ it.id }}"><input type="hidden" name="dir" value="down">
                 <button type="submit" title="Move down" aria-label="Move {{ it.title }} down" {{ 'disabled' if loop.last }}>↓</button>
               </form>
-              <form method="post" action="{{ url_for('collection_remove', collection_id=col.id) }}">
+              <form method="post" action="{{ url_for('collections.collection_remove', collection_id=col.id) }}">
                 <input type="hidden" name="item_id" value="{{ it.id }}">
                 <button type="submit" title="Remove from this collection" aria-label="Remove {{ it.title }}">✕</button>
               </form>
@@ -168,7 +168,7 @@
 
   <aside class="add" id="add">
     <h2>Add to this collection</h2>
-    <form class="search" method="get" action="{{ url_for('collection_page', collection_id=col.id) }}#add">
+    <form class="search" method="get" action="{{ url_for('collections.collection_page', collection_id=col.id) }}#add">
       <input type="search" name="q" value="{{ q }}" placeholder="Search your catalog…" aria-label="Search your catalog">
       <button type="submit">Search</button>
       <select name="type" aria-label="Media type" onchange="this.form.submit()">
@@ -184,7 +184,7 @@
             <div class="sub"><span class="t-{{ r.media_type }}">{{ r.media_type }}</span>{% if item_summary(r) %} · {{ item_summary(r) }}{% endif %}</div></div>
           {% if r.id in in_it %}<span class="have">✓ In it</span>
           {% else %}
-          <form method="post" action="{{ url_for('collection_add', collection_id=col.id) }}">
+          <form method="post" action="{{ url_for('collections.collection_add', collection_id=col.id) }}">
             <input type="hidden" name="item_id" value="{{ r.id }}">
             <input type="hidden" name="next" value="{{ request.full_path }}#add">
             <button type="submit">Add</button>

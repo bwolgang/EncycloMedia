@@ -90,13 +90,13 @@
   {% if t %}
   <div class="actions">
     {% if books_needing_details %}
-    <form method="post" action="{{ url_for('books_autofill') }}">
+    <form method="post" action="{{ url_for('data.books_autofill') }}">
       <button type="submit" title="Look up books that have an ISBN on Open Library and fill in their blank details">
         Fill in from ISBNs ({{ books_needing_details }})</button>
     </form>
     {% endif %}
-    {% if t == 'music' %}<a class="btn" href="{{ url_for('artists_page') }}">Artists</a>{% endif %}
-    <a class="btn primary" href="{{ url_for('add', type=t) }}">Add {{ 'an album' if t == 'music' else 'a ' ~ ITEM_NOUN[t] }}</a>
+    {% if t == 'music' %}<a class="btn" href="{{ url_for('browse.artists_page') }}">Artists</a>{% endif %}
+    <a class="btn primary" href="{{ url_for('items.add', type=t) }}">Add {{ 'an album' if t == 'music' else 'a ' ~ ITEM_NOUN[t] }}</a>
   </div>
   {% endif %}
 </div>
@@ -204,10 +204,10 @@
   <div class="empty">
     {% if t %}
       <p>No {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] ~ 's' }} in your catalog yet.</p>
-      <a class="btn primary" href="{{ url_for('add', type=t) }}">Add {{ 'an album' if t == 'music' else 'a ' ~ ITEM_NOUN[t] }}</a>
+      <a class="btn primary" href="{{ url_for('items.add', type=t) }}">Add {{ 'an album' if t == 'music' else 'a ' ~ ITEM_NOUN[t] }}</a>
     {% else %}
       <p>Nothing here yet. Add an item, or import a CSV below.</p>
-      <a class="btn primary" href="{{ url_for('add') }}">Add an item</a>
+      <a class="btn primary" href="{{ url_for('items.add') }}">Add an item</a>
     {% endif %}
   </div>
 {% endif %}
@@ -218,7 +218,7 @@
     {% if it.extra.cover_url %}<img class="cover" src="{{ it.extra.cover_url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">
     {% else %}<div class="cover"></div>{% endif %}
     <div>
-      <h3><a href="{{ url_for('item', item_id=it.id) }}">{{ it.title }}</a>
+      <h3><a href="{{ url_for('items.item', item_id=it.id) }}">{{ it.title }}</a>
         {%- if it.extra.subtitle %}<span class="subtitle">: {{ it.extra.subtitle }}</span>{% endif %}</h3>
       <div class="sub">
         {% if not t %}<span class="pill t-{{ it.media_type }}">{{ it.media_type }}</span>{% endif %}
@@ -226,7 +226,7 @@
       </div>
       {% if it.copies %}
         <div class="copyline"><span class="copymark">{{ it.copies|length }} copies</span>
-          {% for c in it.copies %}<a href="{{ url_for('item', item_id=c.id) }}"
+          {% for c in it.copies %}<a href="{{ url_for('items.item', item_id=c.id) }}"
              class="{{ 'out' if loans.get(c.id) }}">{{ copy_label(c, loop.index) }}</a>{{ ', ' if not loop.last }}{% endfor %}
         </div>
       {% endif %}
@@ -237,7 +237,7 @@
         {% if st.entries %}
           {% set hits = (it.matched_parts or [])|map(attribute='id')|list %}
           <div class="setline includes">Includes:
-            {% for e in st.entries %}<a href="{{ url_for('item', item_id=e.id) }}" class="{{ 'hit' if e.id in hits }}"
+            {% for e in st.entries %}<a href="{{ url_for('items.item', item_id=e.id) }}" class="{{ 'hit' if e.id in hits }}"
                {% if e.id in hits %}title="Matches your search or filter"{% endif %}>{{ e.title }}</a>{{ ', ' if not loop.last }}{% endfor %}
           </div>
         {% endif %}
@@ -273,7 +273,7 @@
 </ul>
 
 {% if not t %}
-<form class="import" method="post" action="{{ url_for('import_csv') }}" enctype="multipart/form-data">
+<form class="import" method="post" action="{{ url_for('data.import_csv') }}" enctype="multipart/form-data">
   <b>Import CSV</b>
   <input type="file" name="file" accept=".csv,text/csv">
   <label class="check"><input type="checkbox" name="autofill" value="1" checked>

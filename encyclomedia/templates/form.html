@@ -41,6 +41,27 @@
   .dup-warning p { margin: 6px 0 0; font-size: 13px; }
   .lookup-row { display: flex; gap: 6px; }
   .lookup-row button { flex: none; white-space: nowrap; }
+  .scan-btn { width: 100%; margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .scan-next { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 0 12px; }
+  .scan-next input { width: auto; }
+  dialog.scanner { border: 0; border-radius: 14px; padding: 0; width: min(560px, 94vw); background: var(--panel);
+                   color: var(--ink); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+  dialog.scanner::backdrop { background: rgba(20, 16, 10, .55); }
+  .scan-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; }
+  .scan-x { border: 0; background: none; font-size: 18px; padding: 2px 6px; }
+  .scan-view { position: relative; background: #111; aspect-ratio: 4 / 3; overflow: hidden; }
+  .scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .scan-frame { position: absolute; left: 12%; right: 12%; top: 30%; bottom: 30%; border-radius: 10px;
+                border: 3px solid rgba(255,255,255,.9); box-shadow: 0 0 0 9999px rgba(0,0,0,.35); }
+  .scan-frame::after { content: ""; position: absolute; left: 6%; right: 6%; top: 50%; height: 2px;
+                       background: #e0442b; box-shadow: 0 0 8px #e0442b; animation: scanline 1.6s ease-in-out infinite alternate; }
+  @keyframes scanline { from { transform: translateY(-34px); } to { transform: translateY(34px); } }
+  @media (prefers-reduced-motion: reduce) { .scan-frame::after { animation: none; } }
+  .scan-status { margin: 0; padding: 10px 16px 0; font-size: 14px; color: var(--muted); min-height: 2.6em; }
+  .scan-status.bad { color: var(--err); }
+  .scan-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; padding: 12px 16px 16px; }
+  .scan-foot .scan-cam { width: auto; max-width: 220px; margin-right: auto; }
+  .scan-photo { cursor: pointer; }
   .cands { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
   .cands button { width: 100%; text-align: left; display: grid; grid-template-columns: 40px 1fr; gap: 10px; align-items: center; }
   .cands img, .cands .ph { width: 40px; height: 54px; object-fit: cover; border-radius: 3px; background: var(--line); }
@@ -66,7 +87,7 @@
 <div class="panel">
   {% if item.id %}<h1>Edit details</h1>
   {% if holder %}<p class="muted" style="margin:-8px 0 14px;font-size:14px">Part {{ holder.part.n }} of
-    <a href="{{ url_for('item', item_id=holder.set.id) }}#part-{{ holder.part.id }}">{{ holder.set.title }}</a>.
+    <a href="{{ url_for('items.item', item_id=holder.set.id) }}#part-{{ holder.part.id }}">{{ holder.set.title }}</a>.
     Saving takes you back to the set. Where it's stored and who has it are recorded on the set.</p>{% endif %}
   {% elif item.copy_of %}<h1>Add another copy</h1>
   <p class="muted" style="margin:-8px 0 14px;font-size:14px">Copied from “{{ item.copy_of }}”. Fill in what's different about this copy (edition, location, condition, format…), then save.</p>
@@ -76,7 +97,7 @@
     <b>You already have this.</b>
     <ul id="dupList">
       {% for d in duplicates or [] %}
-        <li><a href="{{ url_for('item', item_id=d.id) }}" target="_blank">{{ d.title }}</a>
+        <li><a href="{{ url_for('items.item', item_id=d.id) }}" target="_blank">{{ d.title }}</a>
           <span class="muted">{{ item_summary(d) }}</span></li>
       {% endfor %}
     </ul>
@@ -189,14 +210,20 @@
     <h2>Notes</h2>
     <textarea name="notes" placeholder="Anything else: who's borrowed it, signed copy, memories…">{{ item.notes or '' }}</textarea>
 
+    {% if not item.id %}
+    {% set scanning = request.args.get('scan') or request.form.get('scan_next') %}
+    <label class="scan-next" id="scanNextRow" {{ '' if scanning else 'hidden' }}>
+      <input type="checkbox" name="scan_next" value="1" {{ 'checked' if scanning }}>
+      Scan the next one after saving</label>
+    {% endif %}
     <div class="actions">
       <button class="primary" type="submit" id="saveBtn">{{ 'Save' if item.id else
         ('Add anyway' if duplicates else 'Add to catalog') }}</button>
-      <a class="btn" href="{{ url_for('item', item_id=item.id) if item.id else url_for('index') }}">Cancel</a>
+      <a class="btn" href="{{ url_for('items.item', item_id=item.id) if item.id else url_for('browse.index') }}">Cancel</a>
     </div>
   </form>
   {% if item.id %}
-  <form method="post" action="{{ url_for('delete', item_id=item.id) }}" data-msg="Delete “{{ item.title }}” from your catalog? This can't be undone." onsubmit="return confirm(this.dataset.msg)" style="margin-top:10px">
+  <form method="post" action="{{ url_for('items.delete', item_id=item.id) }}" data-msg="Delete “{{ item.title }}” from your catalog? This can't be undone." onsubmit="return confirm(this.dataset.msg)" style="margin-top:10px">
     <button class="danger" type="submit">Delete item</button>
   </form>
   {% endif %}
@@ -235,12 +262,16 @@
     <input id="lookupQ" placeholder="Title">
     <button type="button" id="lookupBtn">Look up</button>
   </div>
+  <button type="button" class="scan-btn" id="scanBtn" title="Scan an ISBN or product barcode with your camera">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M7.5 9v6M10 9v6M12.5 9v6M15 9v6M17 9v6"/></svg>
+    Scan a barcode</button>
   <div class="msg muted" id="lookupMsg"></div>
   <ul class="cands" id="cands"></ul>
 </div>
 </aside>
 </div>
 
+<script src="{{ url_for('static', filename='scanner.js') }}"></script>
 <script>
 const CREATOR_LABEL = {{ CREATOR_LABEL|tojson }};
 const YEAR_LABEL = {{ YEAR_LABEL|tojson }};
@@ -259,8 +290,8 @@ const LOOKUP_WHAT = {book: 'books', music: 'music', movie: 'movies', game: 'game
 const LOOKUP_BY = {
   book: ['Title or ISBN', 'Type a title or an ISBN, then pick a match.'],
   music: ['Title or barcode', 'Type an album title (add the artist to narrow it down) or a barcode, then pick a match.'],
-  movie: ['Title, e.g. Dune (2021)', 'Type a title, then pick a match. Add the year in brackets to narrow it down.'],
-  game: ['Title, e.g. Fallout 4', 'Type a title, then pick a match.'],
+  movie: ['Title, e.g. Dune (2021)', 'Type a title (add the year in brackets to narrow it down), or scan the barcode, then pick a match.'],
+  game: ['Title, e.g. Fallout 4', 'Type a title or scan the barcode, then pick a match.'],
 };
 let lastLookupType = null;   // the media type of the results on screen, if any
 
@@ -303,7 +334,7 @@ async function refreshFileUnder(nameChanged) {
   const name = form.elements['creator'].value.trim();
   if (!name) { fileUnder.placeholder = 'Automatic'; fileUnderInfo = null; return; }
   try {
-    const res = await fetch(`{{ url_for('api_file_under') }}?type=${currentType()}&name=${encodeURIComponent(name)}`);
+    const res = await fetch(`{{ url_for('api.api_file_under') }}?type=${currentType()}&name=${encodeURIComponent(name)}`);
     fileUnderInfo = await res.json();
     fileUnder.placeholder = fileUnderInfo.automatic || 'Automatic';
     // A new name: show how that creator is already filed (or blank for automatic).
@@ -339,7 +370,7 @@ syncType();
     last = p.toString();
     let matches = [];
     if (p.get('title')) {
-      try { matches = (await (await fetch(`{{ url_for('api_duplicates') }}?${p}`)).json()).matches; }
+      try { matches = (await (await fetch(`{{ url_for('api.api_duplicates') }}?${p}`)).json()).matches; }
       catch (e) { return; }  // offline: the server still checks when you save
     }
     list.replaceChildren(...matches.map(m => {
@@ -404,6 +435,40 @@ q.value = form.elements['title'].value;
 q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } });
 document.getElementById('lookupBtn').addEventListener('click', lookup);
 
+// ---- barcode scanning -----------------------------------------------------------
+// Which field holds each media type's barcode.
+const BARCODE_FIELD = {book: 'isbn', music: 'barcode', movie: 'upc', game: 'barcode'};
+let scannedCode = null;   // the code a scan put in the search box, until it's changed
+
+function setType(t) {
+  const radio = form.querySelector(`input[name=media_type][value="${t}"]`);
+  if (radio && !radio.checked) { radio.checked = true; syncType(); }
+}
+function onScanned(code) {
+  const isbn = code.length === 13 && /^97[89]/.test(code);
+  if (isbn) setType('book');   // a book's barcode is its ISBN, whatever type was selected
+  const t = currentType();
+  const field = form.querySelector(`fieldset[data-type="${t}"] [name="extra__${BARCODE_FIELD[t]}"]`);
+  if (field) field.value = code;
+  const next = document.getElementById('scanNextRow');
+  if (next) next.hidden = false;
+  if (t === 'book' && !isbn) {
+    document.getElementById('lookupMsg').textContent = `Scanned ${code}: a product barcode, not an ISBN. Look for the ` +
+      `ISBN barcode on the back (it starts with 978 or 979), or choose Music, Movie or Game at the top if that's what it is.`;
+    return;
+  }
+  q.value = code;
+  scannedCode = code;
+  lookup();
+}
+document.getElementById('scanBtn').addEventListener('click', () => EncycloScanner.open({
+  onCode: onScanned, zxingUrl: {{ url_for('static', filename='vendor/zxing-0.21.3.min.js')|tojson }}}));
+q.addEventListener('input', () => { scannedCode = null; });
+{% if request.args.get('scan') and not item.id %}
+// "Scan the next one": open the camera straight away.
+addEventListener('load', () => document.getElementById('scanBtn').click());
+{% endif %}
+
 let lookupBusy = false;   // one search at a time: MusicBrainz turns away rapid repeat requests
 async function lookup() {
   const msg = document.getElementById('lookupMsg'), list = document.getElementById('cands');
@@ -416,13 +481,18 @@ async function lookup() {
   list.innerHTML = ''; msg.textContent = `Searching ${LOOKUP_SOURCES[t]}…`;
   lastLookupType = t;
   try {
-    const res = await fetch(`{{ url_for('api_lookup') }}?type=${t}&q=${encodeURIComponent(q.value)}`);
+    const res = await fetch(`{{ url_for('api.api_lookup') }}?type=${t}&q=${encodeURIComponent(q.value)}`);
     const data = await res.json();
     if (t !== currentType()) return;   // the media type changed while searching; a new search is running
-    if (data.error) { msg.textContent = data.error; return; }
-    msg.textContent = data.results.length
+    if (data.error) {
+      msg.textContent = data.error;
+      if (data.query) { q.value = data.query; scannedCode = null; q.focus(); }   // a barcode's product name, to adjust
+      return;
+    }
+    const product = data.results[0]?.barcode_product;
+    msg.textContent = (product ? `The barcode is “${product}” (UPCitemdb). ` : '') + (data.results.length
       ? `${data.results.length} match(es) on ${LOOKUP_SOURCES[t]}. Click one to fill the form.`
-      : `No matches on ${LOOKUP_SOURCES[t]}. Is the right media type selected at the top?`;
+      : `No matches on ${LOOKUP_SOURCES[t]}. Is the right media type selected at the top?`);
     data.results.forEach(c => {
       const li = document.createElement('li'), b = document.createElement('button');
       b.type = 'button';
@@ -437,6 +507,8 @@ async function lookup() {
       b.addEventListener('click', () => choose(c, b));
       li.appendChild(b); list.appendChild(li);
     });
+    // A scanned code that matches exactly one thing: fill the form with it straight away.
+    if (scannedCode && q.value === scannedCode && data.results.length === 1) choose(data.results[0]);
   } catch (e) { msg.textContent = 'Lookup failed: ' + e; }
   finally {
     lookupBusy = false; btn.disabled = false;
@@ -451,7 +523,7 @@ async function choose(c, button) {
   msg.textContent = `Getting the track list and details from ${c.source}…`;
   document.querySelectorAll('#cands button').forEach(b => b.disabled = true);
   try {
-    const res = await fetch(`{{ url_for('api_lookup_details') }}?type=${c.details.type}&id=${encodeURIComponent(c.details.id)}`);
+    const res = await fetch(`{{ url_for('api.api_lookup_details') }}?type=${c.details.type}&id=${encodeURIComponent(c.details.id)}`);
     const data = await res.json();
     if (data.error) { fill(c); msg.textContent = `Filled the basics. ${data.error}`; return; }
     fill(data.result);

@@ -38,8 +38,8 @@ class SentenceEmbedder:
 
 def available() -> bool:
     try:
-        import sentence_transformers  # noqa: F401
         import numpy  # noqa: F401
+        import sentence_transformers  # noqa: F401
         return True
     except ImportError:
         return False

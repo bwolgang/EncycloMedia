@@ -33,7 +33,7 @@
 
 <section class="new">
   <h2>New collection</h2>
-  <form method="post" action="{{ url_for('collections_page') }}">
+  <form method="post" action="{{ url_for('collections.collections_page') }}">
     <input name="name" required placeholder="Name, e.g. Ben's Top Tens" aria-label="Collection name">
     <input name="description" placeholder="Description (optional)" aria-label="Description">
     <input name="tags" placeholder="Tags (optional)" aria-label="Tags" list="collectionTags" autocomplete="off">
@@ -45,10 +45,10 @@
 {% if all_tags %}
 <div class="tagbar">
   Tags:
-  <a class="chip {{ 'active' if not tag }}" href="{{ url_for('collections_page') }}">All <span class="count">{{ total }}</span></a>
+  <a class="chip {{ 'active' if not tag }}" href="{{ url_for('collections.collections_page') }}">All <span class="count">{{ total }}</span></a>
   {% for t in all_tags %}
     {% set on = tag and t.name|lower == tag|lower %}
-    <a class="chip {{ 'active' if on }}" href="{{ url_for('collections_page') if on else url_for('collections_page', tag=t.name) }}">#{{ t.name }}
+    <a class="chip {{ 'active' if on }}" href="{{ url_for('collections.collections_page') if on else url_for('collections.collections_page', tag=t.name) }}">#{{ t.name }}
       <span class="count">{{ t.count }}</span>{% if on %} ✕{% endif %}</a>
   {% endfor %}
 </div>
@@ -57,7 +57,7 @@
 {% if collections %}
 <div class="grid">
   {% for c in collections %}
-  <a class="col" href="{{ url_for('collection_page', collection_id=c.id) }}">
+  <a class="col" href="{{ url_for('collections.collection_page', collection_id=c.id) }}">
     <div class="covers">
       {% for url in c.covers %}<img src="{{ url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">{% endfor %}
       {% for _ in range(4 - c.covers|length) %}<span></span>{% endfor %}
@@ -79,7 +79,7 @@
   {% endfor %}
 </div>
 {% elif tag %}
-  <p class="empty">No collections are tagged #{{ tag }}. <a href="{{ url_for('collections_page') }}">Show all</a></p>
+  <p class="empty">No collections are tagged #{{ tag }}. <a href="{{ url_for('collections.collections_page') }}">Show all</a></p>
 {% else %}
   <p class="empty">No collections yet. Create one above.</p>
 {% endif %}

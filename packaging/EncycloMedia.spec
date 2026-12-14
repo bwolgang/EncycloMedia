@@ -11,7 +11,8 @@ icon = os.path.join(SPECPATH, "icon.icns" if sys.platform == "darwin" else "icon
 a = Analysis(
     [os.path.join(SPECPATH, "launch.py")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, "encyclomedia", "templates"), os.path.join("encyclomedia", "templates"))],
+    datas=[(os.path.join(ROOT, "encyclomedia", "templates"), os.path.join("encyclomedia", "templates")),
+           (os.path.join(ROOT, "encyclomedia", "static"), os.path.join("encyclomedia", "static"))],
     # Semantic search needs PyTorch (~2 GB), so the app ships with keyword search only.
     excludes=["sentence_transformers", "torch", "transformers", "numpy", "tkinter", "pytest",
               "cryptography", "cffi"],  # werkzeug only needs these for HTTPS, which a local app doesn't use

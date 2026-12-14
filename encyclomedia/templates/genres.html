@@ -8,7 +8,7 @@
    parents and the overarching switch, plus Remove. Hidden until "Edit" is pressed. #}
 {% macro edit_form(g) %}
 <div class="editform" hidden>
-  <form method="post" action="{{ url_for('genres_define') }}">
+  <form method="post" action="{{ url_for('genres.genres_define') }}">
     <input type="hidden" name="type" value="{{ t }}">
     <input type="hidden" name="old" value="{{ g.name }}">
     <label>Name <span class="hint">renaming changes it on your {{ TYPE_TITLE[t]|lower }}; an existing name merges the two</span>
@@ -23,7 +23,7 @@
     <div class="actions"><button class="primary" type="submit">Save</button>
       <button type="button" data-cancel>Cancel</button></div>
   </form>
-  <form method="post" action="{{ url_for('genres_remove') }}"
+  <form method="post" action="{{ url_for('genres.genres_remove') }}"
         data-msg="Remove “{{ g.name }}” from your {{ TYPE_TITLE[t] }} genres?{% if g.count %} It comes off {{ noun(g.count) }} (they stay in your catalog).{% endif %}{% if g.children %} Its subgenres stay.{% endif %}"
         onsubmit="return confirm(this.dataset.msg)">
     <input type="hidden" name="type" value="{{ t }}">
@@ -215,7 +215,7 @@ New genres from your items are filed automatically; use Edit to move, describe o
 
 <nav class="types" aria-label="Genre trees">
   {% for mt in MEDIA_TYPES %}
-  <a class="{{ 'active' if mt == t }}" href="{{ url_for('genres_page', type=mt) }}">
+  <a class="{{ 'active' if mt == t }}" href="{{ url_for('genres.genres_page', type=mt) }}">
     <span class="dot t-{{ mt }}"></span>{{ TYPE_TITLE[mt] }}
     {% if in_use[mt] %}<span class="n">{{ in_use[mt] }} in use</span>{% endif %}</a>
   {% endfor %}
@@ -226,7 +226,7 @@ New genres from your items are filed automatically; use Edit to move, describe o
   <label class="check"><input type="checkbox" id="onlyOwned"> Only genres in my collection</label>
   <details class="add" {{ 'open' if not (tree.top or tree.uncategorized) }}>
     <summary>+ Add a {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] }} genre</summary>
-    <form method="post" action="{{ url_for('genres_define') }}">
+    <form method="post" action="{{ url_for('genres.genres_define') }}">
       <input type="hidden" name="type" value="{{ t }}">
       <label>Name <input name="name" required placeholder="e.g. Shoegaze" list="treeGenres"></label>
       <label>Parent genres <span class="hint">commas between several; empty for none</span>

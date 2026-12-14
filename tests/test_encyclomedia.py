@@ -4,6 +4,7 @@ import io
 import json
 import re
 import sqlite3
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -238,8 +239,6 @@ def test_lookup_routing(monkeypatch):
     metadata.lookup("book", "978-0-441-01359-3")
     metadata.lookup("book", "Dune")
     assert calls == [("isbn", "978-0-441-01359-3"), ("title", "Dune")]
-    with pytest.raises(metadata.MetadataError, match="barcode"):
-        metadata.lookup("movie", "012345678905")
 
 
 def _item(qid):
@@ -359,8 +358,6 @@ def test_movies_and_games_look_up_on_wikipedia_without_keys(monkeypatch):
     assert metadata._title({}, {"title": "Alien (film)"}) == "Alien"
     assert metadata._title({}, {"title": "Halo 3 (Xbox 360 video game)"}) == "Halo 3"
     assert metadata._title({}, {"title": "Pi (number theory)"}) == "Pi (number theory)"
-    with pytest.raises(metadata.MetadataError, match="barcode"):
-        metadata.lookup("game", "045496596439")
 
 
 def test_lookup_keys_switch_movies_to_tmdb_and_games_to_igdb(monkeypatch):
@@ -2715,3 +2712,268 @@ def test_other_copies_are_not_more_like_this(copies):
     page = app.test_client().get(f"/item/{cd}").get_data(as_text=True)
     related = page.split("More like this", 1)[1]
     assert f'href="/item/{vinyl}"' not in related and "Gaucho" in related
+
+
+# ---------------------------------------------------------------- backups
+from datetime import datetime, timedelta  # noqa: E402
+
+from encyclomedia import backup  # noqa: E402
+from encyclomedia.__main__ import main as cli_main  # noqa: E402
+
+def _png():
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 60), "teal").save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_backup_and_restore_round_trip(tmp_path):
+    db = tmp_path / "cat.db"
+    c = Catalog(db)
+    aja = c.add("music", "Aja", creator="Steely Dan", year=1977)
+    c.set_cover_image(aja, _png())
+    c.lend(aja, "Chris")
+    c.conn.close()
+    path = backup.make_backup(db, kind="manual")
+    assert path.parent == tmp_path / "cat_backups"
+    manifest = backup.read_manifest(path)
+    assert manifest["items"] == 1 and manifest["counts"] == {"music": 1}
+    # Lose everything: the item and its cover file.
+    c = Catalog(db)
+    c.remove(aja)
+    c.add("book", "Dune")
+    c.conn.close()
+    assert not any((tmp_path / "cat_covers").iterdir())
+    result = backup.restore(db, path)
+    assert result["safety"].name.endswith("-before-restore.zip")
+    c = Catalog(db)
+    assert [it["title"] for it in c.list()] == ["Aja"]
+    assert c.current_loan(aja)["borrower"] == "Chris"
+    assert c.cover_file(c.get(aja)["extra"]["cover_url"].rsplit("/", 1)[1]).is_file()
+    # The safety backup holds the catalog from just before the restore.
+    assert backup.read_manifest(result["safety"])["counts"] == {"book": 1}
+
+
+def test_restore_refuses_bad_files(tmp_path):
+    db = tmp_path / "cat.db"
+    Catalog(db).add("book", "Dune")
+    junk = tmp_path / "junk.zip"
+    junk.write_bytes(b"not a zip")
+    with pytest.raises(backup.BackupError, match="isn't an EncycloMedia backup"):
+        backup.restore(db, junk)
+    import zipfile
+    broken = tmp_path / "broken.zip"
+    with zipfile.ZipFile(broken, "w") as z:
+        z.writestr("manifest.json", "{}")
+        z.writestr("catalog.db", b"garbage" * 100)
+    with pytest.raises(backup.BackupError, match="damaged"):
+        backup.restore(db, broken)
+    assert [it["title"] for it in Catalog(db).list()] == ["Dune"]   # untouched
+    assert not backup.list_backups(tmp_path / "cat_backups")         # and no safety copy was needed
+
+
+def test_auto_backup_daily_and_pruned(tmp_path):
+    db = tmp_path / "cat.db"
+    c = Catalog(db)
+    assert backup.auto_backup(db) is None             # empty catalog: nothing to back up
+    c.add("book", "Dune")
+    first = backup.auto_backup(db)
+    assert first and first.name.endswith("-auto.zip")
+    assert backup.auto_backup(db) is None             # already backed up today
+    assert backup.auto_backup(db, {"auto_backup": "off"}, now=datetime.now() + timedelta(days=3)) is None
+    folder = tmp_path / "cat_backups"
+    for day in range(1, 15):                          # pretend there are two weeks of old ones
+        (folder / f"EncycloMedia-backup-2020-01-{day:02d}_090000-auto.zip").write_bytes(first.read_bytes())
+    (folder / "EncycloMedia-backup-2019-06-01_090000-manual.zip").write_bytes(first.read_bytes())
+    backup.prune(folder)
+    kinds = [b["kind"] for b in backup.list_backups(folder)]
+    assert kinds.count("auto") == backup.AUTO_KEEP and kinds.count("manual") == 1   # yours are kept
+
+
+def test_backups_page_and_actions(tmp_path):
+    db = tmp_path / "cat.db"
+    c = Catalog(db)
+    c.add("book", "Dune")
+    c.conn.close()
+    app = create_app(db)                              # opening the app makes the day's backup
+    app.testing = True
+    web = app.test_client()
+    page = web.get("/backups").get_data(as_text=True)
+    assert "Last backup: <b class=\"ok\">today</b>" in page and "Automatic" in page
+    assert "Backups" in web.get("/").get_data(as_text=True)          # in the ☰ menu
+    web.post("/backups/now")
+    folder = tmp_path / "cat_backups"
+    made = backup.list_backups(folder)
+    assert [b["kind"] for b in made] == ["manual", "auto"]
+    resp = web.get(f"/backups/file/{made[0]['name']}")
+    assert resp.status_code == 200 and resp.data[:2] == b"PK"
+    assert web.get("/backups/file/..%2Fcat.db").status_code == 404     # only backups can be downloaded
+    Catalog(db).add("book", "Neuromancer")
+    resp = web.post(f"/backups/file/{made[0]['name']}/restore", follow_redirects=True)
+    assert "Restored your catalog (1 item" in resp.get_data(as_text=True)
+    assert [it["title"] for it in Catalog(db).list()] == ["Dune"]
+    # Restore from an uploaded file.
+    Catalog(db).add("book", "Hyperion")
+    data = {"backup_file": (io.BytesIO(made[0]["path"].read_bytes()), "backup.zip")}
+    resp = web.post("/backups/restore-file", data=data, content_type="multipart/form-data", follow_redirects=True)
+    assert "Restored your catalog" in resp.get_data(as_text=True)
+    assert [it["title"] for it in Catalog(db).list()] == ["Dune"]
+    web.post(f"/backups/file/{made[0]['name']}/delete")
+    assert not made[0]["path"].exists()
+    assert f'/backups/file/{made[0]["name"]}"' not in web.get("/backups").get_data(as_text=True)
+
+
+def test_backup_folder_setting_and_reminder(tmp_path):
+    db = tmp_path / "cat.db"
+    Catalog(db).add("book", "Dune")
+    Catalog(db).set_setting("auto_backup", "off")
+    app = create_app(db)
+    app.testing = True
+    web = app.test_client()
+    assert "never been backed up" in web.get("/books").get_data(as_text=True)
+    cloud = tmp_path / "OneDrive" / "EncycloMedia backups"
+    web.post("/backups/settings", data={"backup_dir": str(cloud)})   # auto_backup unticked: stays off
+    assert Catalog(db).settings()["backup_dir"] == str(cloud)
+    web.post("/backups/now")
+    assert len(backup.list_backups(cloud)) == 1
+    assert "never been backed up" not in web.get("/books").get_data(as_text=True)
+    resp = web.post("/backups/settings", data={"backup_dir": "relative/path", "auto_backup": "on"},
+                    follow_redirects=True)
+    assert "full path" in resp.get_data(as_text=True)
+    assert Catalog(db).settings()["auto_backup"] == "on"
+
+
+def test_backup_cli(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "cat.db"
+    Catalog(db).add("book", "Dune")
+    cli_main(["--db", str(db), "backup"])
+    assert "Backed up to" in capsys.readouterr().out
+    cli_main(["--db", str(db), "backups"])
+    out = capsys.readouterr().out
+    assert "Made by you" in out and "1 items" in out
+    name = backup.list_backups(tmp_path / "cat_backups")[0]["name"]
+    Catalog(db).add("book", "Neuromancer")
+    cli_main(["--db", str(db), "restore", name, "--yes"])
+    assert "Restored." in capsys.readouterr().out
+    assert [it["title"] for it in Catalog(db).list()] == ["Dune"]
+
+
+# ---------------------------------------------------------------- barcodes
+@pytest.mark.parametrize("name, media_type, title, fmt, platform", [
+    ("Dune (Blu-ray + Digital)", "movie", "Dune", "Blu-ray", None),
+    ("Dune (2021) (Blu-ray)", "movie", "Dune (2021)", "Blu-ray", None),
+    ("Blade Runner 2049 4K Ultra HD + Blu-ray + Digital", "movie", "Blade Runner 2049", "4K Blu-ray", None),
+    ("The Lord of the Rings: The Fellowship of the Ring (Widescreen Edition) (DVD)", "movie",
+     "The Lord of the Rings: The Fellowship of the Ring", "DVD", None),
+    ("The Last of Us Part II - PlayStation 4", "game", "The Last of Us Part II", None, "PlayStation 4"),
+    ("Hades (Nintendo Switch)", "game", "Hades", None, "Nintendo Switch"),
+    ("Halo 3 Xbox 360 Game", "game", "Halo 3", None, "Xbox 360"),
+    ("Nintendo Switch Sports - Nintendo Switch", "game", "Nintendo Switch Sports", None, "Nintendo Switch"),
+    ("Steely Dan - Aja [Vinyl]", "music", "Steely Dan - Aja", "Vinyl", None),
+    ("Kind Of Blue (Legacy Edition) CD", "music", "Kind Of Blue", "CD", None),
+])
+def test_product_names_become_titles(name, media_type, title, fmt, platform):
+    assert metadata.product_details(name, media_type) == {"title": title, "format": fmt, "platform": platform}
+
+
+def test_product_name_reads_upcitemdb(monkeypatch):
+    metadata._product_cache.clear()
+    seen = []
+
+    def fake(url, params=None, **kw):
+        seen.append((url, params))
+        if params["upc"] == "883929434816":
+            return {"code": "OK", "total": 1, "items": [{"title": "Dune (Blu-ray)", "brand": "Warner",
+                                                          "category": "Media > DVDs & Videos"}]}
+        return {"code": "OK", "total": 0, "items": []}
+    monkeypatch.setattr(metadata, "_http", fake)
+    assert metadata.product_name("0883929434816"[1:])["title"] == "Dune (Blu-ray)"
+    assert metadata.product_name("883929434816")["brand"] == "Warner"
+    assert len(seen) == 1 and seen[0][0] == metadata.UPCITEMDB              # cached
+    assert metadata.product_name("012345678905") is None
+
+    def limited(url, params=None, **kw):
+        raise metadata.MetadataError("api.upcitemdb.com returned HTTP 429")
+    monkeypatch.setattr(metadata, "_http", limited)
+    with pytest.raises(metadata.MetadataError, match="100 lookups a day"):
+        metadata.product_name("045496596439")
+
+
+def test_barcodes_find_movies_games_and_albums(monkeypatch):
+    for name in metadata.KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    metadata.set_keys({})
+    products = {"045496596439": {"title": "Hades (Nintendo Switch)"},
+                "883929434816": {"title": "Dune (2021) [Blu-ray]"},
+                "602577428288": {"title": "Steely Dan - Aja [Vinyl]"},
+                "111111111117": {"title": "Some Obscure Thing (DVD)"}}
+    monkeypatch.setattr(metadata, "product_name", lambda code: products.get(code))
+    searched = []
+
+    def wiki(media_type, query, limit=5):
+        searched.append((media_type, query))
+        if query == "Some Obscure Thing":
+            return []
+        return [metadata._candidate(media_type, query.split(" (")[0], "Wikipedia", extra={"platform": "PC"}, year=2020)]
+    monkeypatch.setattr(metadata, "wikipedia_search", wiki)
+
+    game = metadata.lookup("game", "045496596439")[0]
+    assert searched[-1] == ("game", "Hades")
+    assert game["extra"]["barcode"] == "045496596439" and game["extra"]["platform"] == "Nintendo Switch"
+    assert game["barcode_product"] == "Hades (Nintendo Switch)"
+    movie = metadata.lookup("movie", "883929434816")[0]
+    assert searched[-1] == ("movie", "Dune (2021)")
+    assert movie["extra"]["upc"] == "883929434816" and movie["format"] == "Blu-ray"
+    with pytest.raises(metadata.NoTitleMatch) as no_match:
+        metadata.lookup("movie", "111111111117")
+    assert no_match.value.query == "Some Obscure Thing"
+    with pytest.raises(metadata.MetadataError, match="isn't in the free barcode database"):
+        metadata.lookup("movie", "999999999993")
+    # Albums: MusicBrainz first; the product name only when MusicBrainz doesn't know the barcode.
+    music_calls = []
+
+    def mb(query="", barcode="", limit=5):
+        music_calls.append((query, barcode))
+        return [] if barcode else [metadata._candidate("music", "Aja", "MusicBrainz", creator="Steely Dan")]
+    monkeypatch.setattr(metadata, "music_search", mb)
+    album = metadata.lookup("music", "602577428288")[0]
+    assert music_calls == [("", "602577428288"), ("Steely Dan - Aja", "")]
+    assert album["extra"]["barcode"] == "602577428288" and album["format"] == "Vinyl"
+
+
+def test_lookup_api_hands_back_the_product_title(client, monkeypatch):
+    def no_match(media_type, query="", code="", limit=5):
+        raise metadata.NoTitleMatch("The barcode is “X (DVD)”, but…", "X")
+    monkeypatch.setattr(metadata, "lookup", no_match)
+    resp = client.get("/api/lookup?type=movie&q=111111111117")
+    assert resp.status_code == 404 and resp.get_json()["query"] == "X"
+
+
+def test_add_form_has_scanner_and_scan_next(client):
+    page = client.get("/add?type=game").get_data(as_text=True)
+    assert 'id="scanBtn"' in page and "/static/scanner.js" in page and "zxing-0.21.3.min.js" in page
+    assert 'id="scanNextRow" hidden' in page
+    assert client.get("/static/scanner.js").status_code == 200
+    assert client.get("/static/vendor/zxing-0.21.3.min.js").status_code == 200
+    page = client.get("/add?type=game&scan=1").get_data(as_text=True)
+    assert 'id="scanNextRow" >' in page and "scan_next" in page and "the camera straight away" in page
+    resp = client.post("/add", data={"media_type": "game", "title": "Celeste", "scan_next": "1"})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/add?type=game&scan=1")
+    assert "Scan the next one" in client.get(resp.headers["Location"]).get_data(as_text=True)
+    assert 'id="scanBtn"' in client.get("/item/1/edit").get_data(as_text=True)   # editing can scan too
+
+
+def test_scanner_check_digits():
+    """The scanner's check-digit rules (run in Node, if it's installed)."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js isn't installed")
+    script = Path(__file__).parent.parent / "encyclomedia" / "static" / "scanner.js"
+    js = f"""global.window = {{}}; require({json.dumps(str(script))});
+const s = window.EncycloScanner;
+console.log(JSON.stringify([s.valid('9780441013593'), s.valid('9780441013594'), s.valid('045496596439'),
+  s.valid('045496596430'), s.valid('96385074'), s.valid('04252614'), s.upcEToA('04252614'), s.valid('12345')]));"""
+    out = subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [True, False, True, False, True, True, "042100005264", False]

@@ -3,6 +3,8 @@ Auto-fill item details from free online databases.
 
     book   Open Library   by ISBN or title          no key needed
     music  MusicBrainz    by barcode or title       no key needed (1 request/second limit)
+    barcodes for movies, games (and albums MusicBrainz lacks): UPCitemdb gives the product name,
+           which is then searched as a title (no key; about 100 lookups a day)
     movie  Wikipedia      by title                  no key needed (Wikidata + Wikipedia)
            TMDB           by title                  instead, when a free TMDB key is set
     game   Wikipedia      by title                  no key needed (Wikidata + Wikipedia)
@@ -719,6 +721,129 @@ def wikipedia_search(media_type: str, query: str, limit=5) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- entry point
+# --------------------------------------------------------------------------- barcodes on products
+# UPCitemdb's free lookup (no key; about 100 lookups a day, one every few seconds) turns a
+# product barcode into a product name like "Dune (Blu-ray + Digital)". EncycloMedia uses it for
+# movies and games, which have no free barcode database of their own, and for albums MusicBrainz
+# doesn't know by barcode; the name is tidied up and searched as a title.
+UPCITEMDB = "https://api.upcitemdb.com/prod/trial/lookup"
+BARCODE_FIELD = {"book": "isbn", "music": "barcode", "movie": "upc", "game": "barcode"}
+_product_cache: dict[str, dict | None] = {}
+
+
+class NoTitleMatch(MetadataError):
+    """A barcode named a product, but searching its title found nothing. `query` is the
+    tidied title, for the person to adjust and search again."""
+
+    def __init__(self, message, query):
+        super().__init__(message)
+        self.query = query
+
+
+def product_name(code: str) -> dict | None:
+    """{"title", "brand", "category"} for a UPC/EAN barcode, or None if it's not known."""
+    digits = re.sub(r"\D", "", code or "")
+    if digits in _product_cache:
+        return _product_cache[digits]
+    try:
+        data = _http(UPCITEMDB, {"upc": digits})
+    except MetadataError as e:
+        if "HTTP 429" in str(e):
+            raise MetadataError("The free barcode lookup (UPCitemdb) allows about 100 lookups a day, a few seconds "
+                                "apart. Wait a moment and try again, or type the title.") from None
+        if "HTTP 400" in str(e) or "HTTP 404" in str(e):
+            _product_cache[digits] = None
+            return None
+        raise
+    item = next((i for i in (data or {}).get("items") or [] if i.get("title")), None)
+    found = {"title": item["title"].strip(), "brand": item.get("brand"), "category": item.get("category")} if item else None
+    _product_cache[digits] = found
+    return found
+
+
+_PLATFORMS = [  # longest first, so "Nintendo Switch 2" wins over "Nintendo Switch"
+    (r"nintendo switch 2|switch 2", "Nintendo Switch 2"), (r"nintendo switch|\bswitch\b", "Nintendo Switch"),
+    (r"playstation 5|\bps5\b", "PlayStation 5"), (r"playstation 4|\bps4\b", "PlayStation 4"),
+    (r"playstation 3|\bps3\b", "PlayStation 3"), (r"playstation 2|\bps2\b", "PlayStation 2"),
+    (r"playstation vita|\bps vita\b", "PlayStation Vita"),
+    (r"xbox series x\|s|xbox series [xs]", "Xbox Series X|S"), (r"xbox one", "Xbox One"), (r"xbox 360", "Xbox 360"),
+    (r"\bwii u\b", "Wii U"), (r"\bwii\b", "Wii"), (r"nintendo 3ds|\b3ds\b", "Nintendo 3DS"),
+    (r"nintendo ds|\bnds\b", "Nintendo DS"), (r"gamecube", "GameCube"), (r"\bpc\b|windows", "PC"),
+]
+_FORMATS = {
+    "movie": [(r"4k ultra hd|4k uhd|\buhd\b|\b4k\b", "4K Blu-ray"), (r"blu[- ]?ray", "Blu-ray"), (r"\bdvd\b", "DVD"),
+              (r"\bvhs\b", "VHS")],
+    "music": [(r"\bvinyl\b|\blp\b|12\"", "Vinyl"), (r"cassette|\btape\b", "Cassette"), (r"\bsacd\b", "SACD"),
+              (r"\bcd\b|compact disc", "CD")],
+}
+# Words in product names that aren't part of the title.
+_NOISE = (r"blu[- ]?ray|\bdvd\b|4k|ultra hd|\buhd\b|\bhd\b|digital( copy| code| hd)?|combo pack|widescreen|"
+          r"full ?screen|steelbook|region \w+|\bvinyl\b|\blp\b|\bcd\b|cassette|remaster(ed)?|"
+          r"(standard|special|collector'?s|deluxe|limited|anniversary|complete) edition|"
+          r"video ?game|game of the year|\bgoty\b|\bplatinum hits\b|greatest hits|"
+          r"\bnew\b|\bsealed\b|\bimport\b|\bused\b")
+
+
+def product_details(name: str, media_type: str) -> dict:
+    """What a product name says: {"title": search words, "format": ..., "platform": ...}.
+    'Dune (Blu-ray + Digital)' -> title 'Dune', format 'Blu-ray';
+    'The Last of Us Part II - PlayStation 4' -> title 'The Last of Us Part II', platform 'PlayStation 4'."""
+    low = name.casefold()
+    out = {"format": None, "platform": None}
+    if media_type == "game":
+        out["platform"] = next((p for rx, p in _PLATFORMS if re.search(rx, low)), None)
+    for rx, fmt in _FORMATS.get(media_type, []):
+        if re.search(rx, low):
+            out["format"] = fmt
+            break
+    platforms = "|".join(rx for rx, _ in _PLATFORMS) if media_type == "game" else r"(?!x)x"
+    bracketed = " ".join("".join(groups) for groups in re.findall(r"\[([^\]]*)\]|\(([^)]*)\)", name))
+    platform_apart = bool(re.search(platforms, bracketed, re.I))
+    year = re.search(r"[(\[]((?:19|20)\d\d)[)\]]", name)                   # "Dune (2021)" keeps its year
+    title = re.sub(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}", " ", name)          # (Blu-ray + Digital), [Vinyl]
+    parts = re.split(r"\s+[-–—|:/]\s+", title)
+    if len(parts) > 1:                                                    # "Title - PS4", "Title - Blu-ray"
+        keep = [x for x in parts if not re.fullmatch(rf"\s*(?:(?:{_NOISE}|{platforms})[\s,&+]*)+\s*", x, re.I)]
+        platform_apart = platform_apart or any(re.search(platforms, x, re.I) for x in parts if x not in keep)
+        title = " - ".join(keep or parts[:1])
+    if media_type == "game" and not platform_apart:   # "Halo 3 Xbox 360 Game" -> "Halo 3"
+        stripped = re.sub(rf"(?:{platforms})|\bgame\s*$", " ", title, flags=re.I)
+        title = stripped if stripped.strip(" -–—,:;+&|/") else title
+    title = re.sub(rf"\b(?:{_NOISE})\b", " ", title, flags=re.I)
+    title = re.sub(r"\s+", " ", title).strip(" -–—,:;+&|/")
+    out["title"] = (title or name.strip()) + (f" ({year.group(1)})" if year and title else "")
+    return out
+
+
+def by_product(media_type: str, code: str, limit=5) -> list[dict]:
+    """Search by the product name a barcode stands for, then put the barcode (and any format or
+    platform the name gives) on each result. Each result also notes the product name."""
+    product = product_name(code)
+    if not product:
+        raise MetadataError("That barcode isn't in the free barcode database (UPCitemdb). Type the title instead.")
+    found = product_details(product["title"], media_type)
+    if media_type == "music":
+        results = music_search(query=found["title"], limit=limit)
+    elif source_for(media_type) == "TMDB" and media_type == "movie":
+        results = movie_search(found["title"], limit)
+    elif source_for(media_type) == "IGDB" and media_type == "game":
+        results = game_search(found["title"], limit)
+    else:
+        results = wikipedia_search(media_type, found["title"], limit)
+    if not results:
+        raise NoTitleMatch(f"The barcode is “{product['title']}”, but {source_for(media_type)} has no match for "
+                           f"“{found['title']}”. Adjust the title and look it up again.", found["title"])
+    digits = re.sub(r"\D", "", code)
+    for r in results:
+        r["extra"][BARCODE_FIELD[media_type]] = digits
+        if found["platform"]:
+            r["extra"]["platform"] = found["platform"]
+        if found["format"]:
+            r["format"] = found["format"]
+        r["barcode_product"] = product["title"]
+    return results
+
+
 def details(media_type: str, ident: str) -> dict:
     """Full details for a search result that was listed briefly (currently: albums)."""
     if media_type == "music":
@@ -739,10 +864,13 @@ def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5) -> 
     if media_type == "book":
         return books_by_isbn(code) if code else books_by_title(query, limit)
     if media_type == "music":
-        return music_search(query=query, barcode=code, limit=limit)
+        results = music_search(query=query, barcode=code, limit=limit)
+        if code and not query and not results:   # a pressing MusicBrainz doesn't have
+            return by_product(media_type, code, limit)
+        return results
     if media_type in ("movie", "game"):
         if code and not query:
-            raise MetadataError(f"There's no free barcode database for {media_type}s; search by title instead.")
+            return by_product(media_type, code, limit)
         source = source_for(media_type)
         if source == "TMDB":
             return movie_search(query, limit)

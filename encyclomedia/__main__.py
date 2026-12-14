@@ -20,6 +20,7 @@ Command line interface.   python -m encyclomedia <command> ...
   lend     record lending an item; return records it coming back; loans lists what's out
   collections / collect   list collections; add items to one
   parts / add-part / remove-part   a set's contents (box sets, deluxe editions)
+  backup / backups / restore   back up the catalog, list backups, restore one
   reindex  build embeddings for semantic search
   serve    start the web interface
 """
@@ -28,8 +29,17 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import autofill, metadata, semantic
-from .catalog import COPY_FIELDS, CORE_FIELDS, CREDIT_FIELDS, CREDIT_LABELS, DB_DEFAULT, EXTRA_FIELDS, MEDIA_TYPES, Catalog
+from . import autofill, backup, metadata, semantic
+from .catalog import (
+    COPY_FIELDS,
+    CORE_FIELDS,
+    CREDIT_FIELDS,
+    CREDIT_LABELS,
+    DB_DEFAULT,
+    EXTRA_FIELDS,
+    MEDIA_TYPES,
+    Catalog,
+)
 
 
 def parse_kv(pairs) -> dict:
@@ -93,6 +103,36 @@ def check_credits(media_type, extra):
         for f in fields:
             if f in extra and f not in CREDIT_FIELDS[media_type]:
                 sys.exit(f"--{f} is for {t}s; a {media_type} doesn't have {CREDIT_LABELS[f].lower()}.")
+
+
+def run_backup_command(args):
+    cat = Catalog(args.db)   # also upgrades an old catalog before it's backed up
+    settings = cat.settings()
+    cat.conn.close()
+    folder = backup.backup_dir(args.db, settings)
+    try:
+        if args.cmd == "backup":
+            path = backup.make_backup(args.db, args.to or folder, kind="manual")
+            print(f"Backed up to {path}")
+        elif args.cmd == "backups":
+            found = backup.list_backups(folder)
+            print(f"Backups in {folder}:" if found else f"No backups in {folder} yet.")
+            for b in found:
+                items = "?" if b["items"] is None else b["items"]
+                print(f"  {b['created']:%Y-%m-%d %H:%M}  {b['kind_label']:<16} {items:>5} items  {b['name']}")
+        else:
+            from pathlib import Path
+            path = Path(args.file).expanduser()
+            if not path.is_file():
+                path = backup.find(folder, args.file) or sys.exit(f"No backup called {args.file!r}.")
+            manifest = backup.read_manifest(path)
+            print(f"{path.name}: {manifest.get('items', '?')} items, made {manifest.get('created', '?')}")
+            if not args.yes and input("Replace your catalog with this backup? [y/N] ").strip().lower() != "y":
+                sys.exit("Nothing was changed.")
+            result = backup.restore(args.db, path, folder)
+            print("Restored." + (f" Your previous catalog was saved as {result['safety'].name}." if result["safety"] else ""))
+    except backup.BackupError as e:
+        sys.exit(str(e))
 
 
 def main(argv=None):
@@ -222,6 +262,13 @@ def main(argv=None):
     rp = sub.add_parser("remove-part", help="take a part out of its set (a linked entry stays in the catalog)")
     rp.add_argument("part_id", type=int)
 
+    bk = sub.add_parser("backup", help="back up the catalog and its covers to a zip file")
+    bk.add_argument("--to", help="folder to save it in (default: the backup folder set in Settings)")
+    sub.add_parser("backups", help="list backups, newest first")
+    rs = sub.add_parser("restore", help="replace the catalog with a backup (the current one is backed up first)")
+    rs.add_argument("file", help="a backup zip, or the name of one in the backup folder")
+    rs.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+
     sv = sub.add_parser("serve", help="start the web interface")
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=5000)
@@ -235,6 +282,10 @@ def main(argv=None):
         embedder = semantic.load_embedder(quiet=args.cmd not in ("reindex", "search", "serve"))
     if args.cmd == "reindex" and embedder is None:
         sys.exit("Semantic search needs: pip install sentence-transformers")
+
+    if args.cmd in ("backup", "backups", "restore"):
+        run_backup_command(args)
+        return
 
     if args.cmd == "serve":
         from .web import create_app

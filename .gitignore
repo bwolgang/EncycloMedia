@@ -14,6 +14,9 @@
 *.db-shm
 # Uploaded cover images, stored next to the database (e.g. demo_covers/)
 *_covers/
+# Backups of your catalog (e.g. demo_backups/, or a downloaded backup zip)
+*_backups/
+EncycloMedia-backup-*.zip
 # CSV exports of your collection (the web app's "Export CSV" downloads encyclomedia.csv)
 *.csv
 # ...but keep the sample data that ships with the project
