@@ -8,9 +8,12 @@
     genres       the Genres page
     data         CSV import/export, book auto-fill
     backups      the Backups page: back up, download, restore
+    bulk         bulk edits from the browse pages' Select mode
+    stats        the Stats page
+    network      phone access: the PIN page, and turning it on and off
     settings     the Settings page, the packaged app's ping and Quit
     api          JSON used by the pages' JavaScript
 """
-from . import api, backups, browse, collections, data, genres, items, loans, sets, settings
+from . import api, backups, browse, bulk, collections, data, genres, items, loans, network, sets, settings, stats
 
-BLUEPRINTS = [m.bp for m in (browse, items, sets, loans, collections, genres, data, backups, settings, api)]
+BLUEPRINTS = [m.bp for m in (browse, items, sets, loans, collections, genres, data, backups, bulk, stats, network, settings, api)]

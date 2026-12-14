@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}On the computer only · EncycloMedia{% endblock %}
+{% block content %}
+<h1 style="font-family: Georgia, serif; font-size: 28px; margin: 0 0 8px">Only on the computer</h1>
+<p class="muted" style="max-width: 560px">For safety, this can only be done on the computer that's running EncycloMedia:
+  quitting, changing phone access or lookup keys, and restoring or deleting backups.</p>
+<p><a href="{{ url_for('browse.index') }}">Back to your catalog</a></p>
+{% endblock %}

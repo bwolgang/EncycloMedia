@@ -288,9 +288,14 @@ def main(argv=None):
         return
 
     if args.cmd == "serve":
+        from .app import start_phone_access
         from .web import create_app
+        app = create_app(args.db, embedder)
         print(f"EncycloMedia running at http://{args.host}:{args.port}  (Ctrl+C to stop)")
-        create_app(args.db, embedder).run(host=args.host, port=args.port)
+        lan_url = start_phone_access(app, args.db)
+        if lan_url:
+            print(f"Phone access is on: {lan_url}")
+        app.run(host=args.host, port=args.port)
         return
 
     cat = Catalog(args.db, embedder=embedder)

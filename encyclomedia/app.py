@@ -3,6 +3,7 @@ The double-click launcher used by the packaged app (EncycloMedia.exe / EncycloMe
 
 It starts the web interface on this computer only (127.0.0.1), opens it in the default
 browser, and keeps running until the window is closed or "Quit" is clicked in the page.
+If phone access is on (Settings), it also starts the server for your home network (network.py).
 Opening it again while it's running just opens the browser again.
 
 Run it from source with:   python -m encyclomedia.app   [--db PATH] [--port N] [--no-browser]
@@ -50,6 +51,20 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def start_phone_access(app, db) -> str | None:
+    """Turn phone access back on if it was on last time. Returns the address phones use."""
+    from .catalog import Catalog
+    from .network import lan_address
+    cat = Catalog(db)
+    try:
+        app.extensions["lan"].start_if_enabled(cat.settings())
+    finally:
+        cat.conn.close()
+    server = app.extensions["lan"]
+    address = lan_address() if server.running else None
+    return f"http://{address}:{server.port}/" if address else None
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="EncycloMedia", description="Start EncycloMedia and open it in your browser.")
     p.add_argument("--db", default=os.environ.get("ENCYCLOMEDIA_DB") or str(DB_DEFAULT),
@@ -76,10 +91,13 @@ def main(argv=None):
     app = create_app(args.db, embedder)
     server = make_server(HOST, port, app, threaded=True)
     app.config["SHUTDOWN"] = lambda: threading.Thread(target=server.shutdown, daemon=True).start()
+    lan_url = start_phone_access(app, args.db)
 
     url = f"http://{HOST}:{port}/"
     print(f"EncycloMedia {__version__} is running at {url}")
     print(f"Your catalog: {os.path.abspath(args.db)}")
+    if lan_url:
+        print(f"Phone access is on: open {lan_url} on a phone or tablet on the same Wi-Fi.")
     print("Keep this window open while you use it. Close it (or click Quit in the page) to stop.")
     if not args.no_browser:
         threading.Timer(0.8, webbrowser.open, args=(url,)).start()

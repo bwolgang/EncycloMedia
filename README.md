@@ -81,6 +81,7 @@ Use a new number for every release rather than moving an old tag. For a small fi
 | `views/` | The web pages, one Flask Blueprint per area: `browse`, `items`, `sets`, `loans`, `collections`, `genres`, `data`, `backups`, `settings`, `api`; helpers they share are in `views/common.py` |
 | `templates/`, `static/` | The pages' HTML, and the barcode scanner (`static/scanner.js`, plus the ZXing library in `static/vendor/`) |
 | `backup.py` | Backups: making, listing, pruning and restoring them |
+| `network.py` | Phone access: the server for your home network, the PIN, and the checks on every request |
 | `__main__.py` | Command line interface |
 | `app.py` | Double-click launcher: starts the web interface and opens the browser |
 | `packaging/` | Builds the app for sharing (PyInstaller recipe, build scripts, icon, START HERE.txt) |
@@ -88,8 +89,8 @@ Use a new number for every release rather than moving an old tag. For a small fi
 ### Getting around
 The header has two buttons on the right:
 - **Add item** (white + in a green circle) opens the add form, starting on the media type of the page you're on.
-- **☰ (menu)** holds Genres, Artists, Loans, Collections, Export CSV, Backups and Settings, plus Quit in the
-  packaged app.
+- **☰ (menu)** holds Genres, Artists, Stats, Loans, Collections, Export CSV, Backups and Settings, plus Quit in
+  the packaged app.
   On a media type's page, Export CSV exports just that type, e.g. "Export CSV (Games)". The page you're on is
   marked with a dot, and the menu closes when you pick something, click elsewhere or press Esc.
 
@@ -235,6 +236,49 @@ edition, location, condition and loans.
   is or who has it. The other copies aren't repeated under More like this.
 - Parts of a box set aren't counted as copies of anything; they stay inside the set's card.
 
+### Changing many items at once
+On any browse page, click **Select** (beside Sort by). Tick items, or click anywhere on a card; a grouped
+"2 copies" card selects every copy. **Select all** ticks everything shown, so you can filter first ("Location:
+Crate 1", a genre, a search) and then change exactly those. The bar at the bottom offers:
+
+- **Set location, origin, format or condition notes** (leave the box blank to clear it), with suggestions from
+  what you already use;
+- **Add genres** (several at once, comma separated) or **Remove a genre**; **Add tags** or **Remove a tag**;
+- **Add to a collection** (type a new name to start one);
+- **Delete**. A backup is made first ("Before a bulk delete" on the Backups page), so a mistake can be undone.
+
+You stay in Select mode afterwards, so you can carry on; **Done** leaves it.
+
+### Stats
+**☰ → Stats** shows your catalog in numbers: how many of each type, how many were added this year, what's on loan,
+how the collection has grown month by month, when things were released (by decade), and the top formats,
+genres, artists or authors, storage locations, borrowers and most borrowed items. Filter it to one media type
+with the buttons at the top. Hover over (or tab to) a bar or the growth line for exact figures, and every chart
+has **Show as a table** under it. Click a genre, name or location to see those items.
+
+### Phone access
+Use EncycloMedia from your phone or tablet on the same Wi-Fi, for example to check whether you already own a
+record while you're at the shelf, or to scan barcodes from the couch.
+
+1. On the computer, open **☰ → Settings → Phone access**, choose a PIN (at least 4 characters, not something
+   like 1234) and click **Turn on phone access**.
+2. Open the address it shows (like `http://192.168.1.23:8766/`) on your phone, or point the phone's camera at the
+   QR code. Enter the PIN once; the phone stays signed in for 30 days.
+3. The computer has to be on, with EncycloMedia open. Phone access turns itself back on when you next open
+   EncycloMedia. If the phone can't connect, check it's on the same Wi-Fi, and allow EncycloMedia through your
+   computer's firewall for private networks (Windows asks the first time).
+
+- **Scanning on a phone:** browsers only share a live camera with secure (https) pages, which a home-network
+  address isn't, so on a phone **Scan a barcode** opens the camera app: take a photo of the barcode and it's read
+  from the picture.
+- **Safety:** five wrong PINs lock that device out for 10 minutes. **Change PIN** or **Sign out all devices**
+  makes every phone enter the PIN again. Some things only work on the computer itself: quitting, phone access
+  and lookup-key settings, and restoring or deleting backups.
+- The computer itself never needs the PIN (it keeps using `http://127.0.0.1:8765`).
+- Also protected, phone access or not: forms can only be sent from EncycloMedia's own pages, so another website
+  open in your browser can't change your catalog, and EncycloMedia only answers to IP addresses, `localhost` and
+  local network names. Each catalog has its own random key for signing the sign-in cookie.
+
 ### Backups
 Your whole catalog fits in one backup file: a zip holding every item, loan, collection, set and genre, your
 settings, and the cover images you uploaded. Open **☰ → Backups**.
@@ -278,7 +322,8 @@ Every item has title, creator, year, genre, format, tags and notes. Each type al
 stored as JSON and included in search:
 
 - **book**: illustrator, subtitle, isbn, edition_year, publisher, pages, series
-- **music**: performers, label (record label), barcode, edition_year, tracklist, discs
+- **music**: performers, label (record label), barcode, catalog_number, country (of that pressing), edition_year,
+  tracklist, discs, discogs_id (your pressing on Discogs)
 - **movie**: composer, upc, runtime, rating, cast
 - **game**: designer, platform, publisher, players, barcode
 
@@ -415,6 +460,20 @@ Every media type works without any setup:
   - **No webcam?** **Use a photo** reads the barcode from a picture instead (on a phone, it opens the camera app).
   - The browser asks once for permission to use the camera. Chrome and Edge on a Mac or Android read barcodes
     with their built-in detector; other browsers use the bundled ZXing library. Both work offline.
+- **Your exact pressing (Discogs):** MusicBrainz describes the album; [Discogs](https://www.discogs.com/) describes
+  the copy in your hands. With a free Discogs token (Settings), **Find my pressing on Discogs** in the auto-fill
+  panel lists the album's pressings, oldest first, with year, country, format, label and catalog number. Pick
+  yours and it fills in the record label, catalog number, country, edition year (that pressing's), barcode, number
+  of discs and edition details ("Reissue, Remastered, 180 Gram, Gatefold"), plus the format. Your album's
+  title, artist, genres and original release year are left alone (they're only filled in if still blank).
+  - If the barcode or catalog number is filled in, only the pressings with that code are listed.
+  - A pasted Discogs link or release number in **Discogs release** goes straight to that pressing.
+  - On an album's page, **Find my pressing** opens the edit form and searches straight away, and
+    **View on Discogs** opens your pressing's Discogs page once it's set.
+  - With a token, scanning a record's barcode finds the exact pressing on Discogs first (then MusicBrainz, then
+    UPCitemdb).
+  - Getting a token: sign in at discogs.com (a free account), Settings → Developers → **Generate new token**,
+    and paste it into EncycloMedia's Settings. Data provided by Discogs.
 - **Music:**
   - **By title**, the results are *albums*, one per album rather than every pressing: full-length albums
     first, then the most widely released (so "Aja" puts Steely Dan's Aja first).

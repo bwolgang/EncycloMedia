@@ -1,6 +1,8 @@
 """JSON endpoints used by the pages' JavaScript (auto-fill, duplicate warnings...)."""
 from __future__ import annotations
 
+import re
+
 from flask import Blueprint, jsonify, request, url_for
 
 from .. import metadata
@@ -67,3 +69,29 @@ def api_file_under():
 @bp.get("/api/genres")
 def api_genres():
     return jsonify(genres=catalog().genres(request.args.get("type") or None))
+
+
+@bp.get("/api/pressings")
+def api_pressings():
+    """Pressings of an album on Discogs: by barcode or catalog number when you have one (exact),
+    otherwise by artist and title. A Discogs release ID or link fetches that pressing directly."""
+    a = request.args
+    try:
+        if not metadata.discogs_ready():
+            return jsonify(error="Finding pressings uses Discogs, which needs a free personal token.",
+                           settings=url_for("settings.settings_page")), 400
+        release = re.search(r"release/(\d+)", a.get("discogs_id", "")) or re.fullmatch(r"\s*r?(\d+)\s*", a.get("discogs_id", ""))
+        if release:
+            return jsonify(results=[metadata.discogs_details(release.group(1))], exact=True)
+        for exact in ({"barcode": a.get("barcode", "")}, {"catno": a.get("catno", "")}):
+            value = next(iter(exact.values())).strip()
+            if value:
+                found = metadata.discogs_search(**exact)
+                if found:
+                    return jsonify(results=found, exact=True)
+        if not (a.get("title", "").strip() or a.get("artist", "").strip()):
+            return jsonify(error="Fill in the album and artist first (or a barcode or catalog number)."), 400
+        return jsonify(results=metadata.discogs_search(artist=a.get("artist", ""), title=a.get("title", ""), limit=50),
+                       exact=False)
+    except metadata.MetadataError as e:
+        return jsonify(error=str(e)), 502

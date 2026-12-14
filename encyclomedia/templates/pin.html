@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EncycloMedia</title>
+<style>
+  :root { --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1b18; --muted: #6b665d; --line: #e2ddd2; --accent: #8a3b12; --err: #a12a2a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161513; --panel: #201f1c; --ink: #ece8df; --muted: #a39d92; --line: #35322d; --accent: #e08a55; --err: #ec8a8a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px; }
+  .box { width: min(360px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 26px 24px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 26px; margin: 0 0 6px; }
+  h1 span { color: var(--accent); }
+  p { color: var(--muted); font-size: 14px; margin: 0 0 16px; }
+  input { width: 100%; font: inherit; font-size: 24px; letter-spacing: .3em; text-align: center; padding: 10px;
+          border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); }
+  button { width: 100%; margin-top: 12px; font: inherit; font-weight: 600; padding: 11px; border-radius: 10px; border: 0;
+           background: var(--accent); color: #fff; }
+  .error { color: var(--err); font-size: 14px; margin: 10px 0 0; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Encyclo<span>Media</span></h1>
+  {% if off %}
+    <p>Phone access is turned off. Turn it on in Settings on the computer running EncycloMedia.</p>
+  {% else %}
+    <p>Enter the PIN set on the computer running EncycloMedia. This device will stay signed in for {{ 30 }} days.</p>
+    <form method="post" autocomplete="off">
+      <input type="hidden" name="next" value="{{ next }}">
+      <input type="password" name="pin" inputmode="numeric" autofocus required aria-label="PIN">
+      <button type="submit">Open my catalog</button>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    </form>
+  {% endif %}
+</div>
+</body>
+</html>

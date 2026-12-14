@@ -78,7 +78,8 @@ TITLE_FIELDS = {"book": ("subtitle",), "music": (), "movie": (), "game": ()}
 # Credit fields come first so CSV exports and forms list them together.
 EXTRA_FIELDS = {
     "book": (*CREDIT_FIELDS["book"], "subtitle", "isbn", "edition_year", "publisher", "pages", "series", "cover_url"),
-    "music": (*CREDIT_FIELDS["music"], "barcode", "edition_year", "tracklist", "discs", "cover_url"),
+    "music": (*CREDIT_FIELDS["music"], "barcode", "catalog_number", "country", "edition_year", "tracklist", "discs",
+              "discogs_id", "cover_url"),
     "movie": (*CREDIT_FIELDS["movie"], "upc", "runtime", "rating", "cast", "cover_url"),
     "game": (*CREDIT_FIELDS["game"], "platform", "publisher", "players", "barcode", "cover_url"),
 }
@@ -1413,6 +1414,151 @@ class Catalog:
                 return sorted(group, key=lambda it: it["id"])
         return [item]
 
+    # ------------------------------------------------------------------ bulk edits
+    BULK_ACTIONS = {
+        "location": "Set location", "origin": "Set origin", "format": "Set format",
+        "condition": "Set condition notes", "add_genres": "Add genres", "remove_genre": "Remove a genre",
+        "add_tags": "Add tags", "remove_tag": "Remove a tag", "collect": "Add to a collection", "delete": "Delete",
+    }
+
+    def bulk_update(self, ids, action, value="") -> int:
+        """Apply one change to many items at once (from the browse pages' Select mode).
+        Returns how many items actually changed. A blank value for location, origin, format or
+        condition clears it. "collect" adds the items, in order, to the collection named `value`
+        (created if it doesn't exist). "delete" removes the items (a set takes its parts with it)."""
+        if action not in self.BULK_ACTIONS:
+            raise ValueError(f"Unknown bulk action {action!r}")
+        items = [it for it in (self.get(i) for i in dict.fromkeys(int(i) for i in ids)) if it]
+        value = " ".join(str(value or "").split())
+        if action == "delete":
+            return sum(self.remove(it["id"]) for it in items)
+        if action == "collect":
+            if not value:
+                raise ValueError("Enter the collection to add them to.")
+            found = self.collection_by_name(value)
+            cid = found["id"] if found else self.create_collection(value)
+            return sum(self.add_to_collection(cid, it["id"]) for it in items)
+        if action in ("add_genres", "remove_genre", "add_tags", "remove_tag") and not value:
+            raise ValueError("Enter the genre or tag." if "genre" in action else "Enter the tags.")
+        changed = 0
+        for it in items:
+            if action in COPY_FIELDS:
+                if (it["extra"].get(action) or "") == value:
+                    continue
+                extra = {**it["extra"], action: value or None}
+                self.update(it["id"], extra=extra)
+            elif action == "format":
+                if (it.get("format") or "") == value:
+                    continue
+                self.update(it["id"], format=value)
+            elif action == "add_genres":
+                have = {genre_key(g) for g in it["genres"]}
+                new = [g for g in split_genres(value) if genre_key(g) not in have]
+                if not new:
+                    continue
+                self.update(it["id"], genre=it["genres"] + new)
+            elif action == "remove_genre":
+                keep = [g for g in it["genres"] if genre_key(g) != genre_key(value)]
+                if len(keep) == len(it["genres"]):
+                    continue
+                self.update(it["id"], genre=keep)
+            else:   # tags, which are plain comma-separated text
+                tags = split_genres(it.get("tags"))
+                if action == "add_tags":
+                    have = {genre_key(t) for t in tags}
+                    new = [t for t in split_genres(value) if genre_key(t) not in have]
+                    if not new:
+                        continue
+                    tags += new
+                else:
+                    kept = [t for t in tags if genre_key(t) != genre_key(value)]
+                    if len(kept) == len(tags):
+                        continue
+                    tags = kept
+                self.update(it["id"], tags=", ".join(tags))
+            changed += 1
+        return changed
+
+    # ------------------------------------------------------------------ stats
+    def stats(self, media_type=None, top=10, today=None) -> dict:
+        """Numbers for the Stats page, for one media type or everything. Items are counted the
+        way the tabs count them: a set once, its linked parts inside it.
+            total, by_type             how many, overall and per media type
+            added_this_year, added_this_month
+            growth                     [(\"YYYY-MM\", items in the catalog by the end of that month)]
+            decades                    [(\"1970s\", n)] in order, plus no_year
+            formats, genres, creators, locations   [(name, n)], most first (top `top`, the rest as \"Other\")
+            on_loan, overdue, loans_ever, borrowers [(name, n)], most_borrowed [(item, n)]
+            collections                how many collections hold at least one of these items"""
+        today = today or date.today()
+        items = self.list(media_type, include_parts=False)
+        ids = {it["id"] for it in items}
+        counts = self.counts()
+        by_type = {t: counts.get(t, 0) for t in MEDIA_TYPES} if not media_type else {media_type: len(items)}
+
+        def ranked(pairs: dict, limit=top, other=True):
+            rows = sorted(pairs.values(), key=lambda p: (-p[1], sort_name(p[0])))
+            if other and len(rows) > limit:
+                return rows[:limit - 1] + [["Other", sum(n for _, n in rows[limit - 1:])]]
+            return rows[:limit]
+
+        def tally(names):
+            out: dict[str, list] = {}
+            for name in names:
+                name = " ".join(str(name or "").split())
+                if name:
+                    out.setdefault(name.casefold(), [name, 0])[1] += 1
+            return out
+
+        months: dict[str, int] = {}
+        for it in items:
+            month = str(it.get("added_at") or "")[:7]
+            if re.fullmatch(r"\d{4}-\d{2}", month):
+                months[month] = months.get(month, 0) + 1
+        growth, running = [], 0
+        if months:
+            y, m = map(int, min(months).split("-"))
+            while (y, m) <= (today.year, today.month):
+                key = f"{y:04d}-{m:02d}"
+                running += months.get(key, 0)
+                growth.append((key, running))
+                y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+
+        years = [it["year"] for it in items if it.get("year")]
+        decades = []
+        if years:
+            for d in range(min(years) // 10 * 10, max(years) // 10 * 10 + 1, 10):
+                decades.append((f"{d}s", sum(1 for y in years if d <= y < d + 10)))
+
+        loans = [dict(r) for r in self.conn.execute("SELECT item_id, borrower FROM loans")]
+        loans = [l for l in loans if l["item_id"] in ids]
+        current = {i: l for i, l in self.current_loans_by_item().items() if i in ids}
+        borrowed = tally(str(l["item_id"]) for l in loans)
+        by_id = {it["id"]: it for it in items}
+        this_year, this_month = str(today.year), f"{today.year:04d}-{today.month:02d}"
+        in_collections = {r[0] for r in self.conn.execute("SELECT DISTINCT item_id FROM collection_items")}
+        return {
+            "total": len(items), "by_type": by_type,
+            "added_this_year": sum(1 for it in items if str(it.get("added_at") or "").startswith(this_year)),
+            "added_this_month": sum(1 for it in items if str(it.get("added_at") or "").startswith(this_month)),
+            "growth": growth,
+            "decades": decades, "no_year": len(items) - len(years),
+            "formats": ranked(tally(it.get("format") for it in items), 8),
+            "genres": ranked(tally(g for it in items for g in it["genres"]), other=False),
+            "creators": ranked(tally(it.get("creator") for it in items), other=False),
+            "locations": ranked(tally(it["extra"].get("location") for it in items)),
+            "on_loan": len(current), "overdue": sum(1 for l in current.values() if l["overdue"]),
+            "loans_ever": len(loans),
+            "borrowers": ranked(tally(l["borrower"] for l in loans), 5, other=False),
+            "most_borrowed": [(by_id[int(k)], n) for k, n in ranked(borrowed, 5, other=False)],
+            "collections": len({r[0] for r in self.conn.execute(
+                "SELECT DISTINCT collection_id FROM collection_items")} if not media_type else
+                {r[0] for r in self.conn.execute(
+                    "SELECT DISTINCT ci.collection_id FROM collection_items ci JOIN items i ON i.id = ci.item_id "
+                    "WHERE i.media_type = ?", (media_type,))}),
+            "in_collections": len(ids & in_collections),
+        }
+
     # ------------------------------------------------------------------ settings
     def settings(self) -> dict[str, str]:
         return {r[0]: r[1] for r in self.conn.execute("SELECT key, value FROM settings")}
@@ -1717,6 +1863,19 @@ class Catalog:
             g["spellings"][value] = g["spellings"].get(value, 0) + 1
         out = [{"name": max(g["spellings"], key=g["spellings"].get), "count": g["count"]} for g in groups.values()]
         return sorted(out, key=lambda v: (-v["count"], v["name"].casefold()))
+
+    def used_values(self, column, media_type=None) -> list[str]:
+        """Every format or tag in use (for suggestions), most used first."""
+        if column not in ("format", "tags"):
+            raise ValueError(f"Unknown column {column!r}")
+        clauses, args = self._filters(media_type)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        counts: dict[str, list] = {}
+        for (text,) in self.conn.execute(f"SELECT {column} FROM items {where}", args):
+            for v in (split_genres(text) if column == "tags" else [" ".join(str(text or "").split())]):
+                if v:
+                    counts.setdefault(v.casefold(), [v, 0])[1] += 1
+        return [v for v, _ in sorted(counts.values(), key=lambda p: (-p[1], p[0].casefold()))]
 
     def counts(self) -> dict:
         """Items per media type, counting a set once (its linked parts are inside it)."""

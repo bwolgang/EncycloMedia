@@ -5,9 +5,10 @@ import os
 
 from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for
 
-from .. import __version__, metadata
+from .. import __version__, metadata, network
 from ..catalog import MEDIA_TYPES
 from .common import catalog
+from .network import lan_info
 
 bp = Blueprint("settings", __name__)
 
@@ -29,7 +30,8 @@ def settings_page():
     return render_template("settings.html", saved={k: bool(saved.get(k)) for k in metadata.KEY_NAMES},
                            from_env={k: bool(os.environ.get(k, "").strip()) and not saved.get(k)
                                      for k in metadata.KEY_NAMES},
-                           sources={t: metadata.source_for(t) for t in MEDIA_TYPES})
+                           sources={t: metadata.source_for(t) for t in MEDIA_TYPES}, lan=lan_info(saved),
+                           min_pin=network.MIN_PIN)
 
 
 @bp.get("/api/ping")

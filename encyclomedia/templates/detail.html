@@ -186,6 +186,10 @@
     <div class="actions">
       <a class="btn primary" href="{{ url_for('items.edit', item_id=item.id) }}">Edit details</a>
       <a class="btn" href="{{ url_for('items.add', copy=item.id) }}" title="Same details, ready to change for another edition or format">Add another copy</a>
+      {% if item.media_type == 'music' and not holder %}
+      <a class="btn" href="{{ url_for('items.edit', item_id=item.id, pressing=1) }}"
+         title="Pick your exact pressing from Discogs: label, catalog number, country and year">{{ 'Change my pressing' if item.extra.discogs_id else 'Find my pressing' }}</a>
+      {% endif %}
       {% for name, url in links %}
         <a class="btn" href="{{ url }}" target="_blank" rel="noopener">View on {{ name }} ↗</a>
       {% endfor %}

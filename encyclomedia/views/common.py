@@ -27,7 +27,8 @@ from ..catalog import (
     split_names,
 )
 
-FIELD_LABELS = {"isbn": "ISBN", "upc": "UPC", "edition_year": "Edition year (your copy)", "cover_url": "Cover image URL", "tracklist": "Track list",
+FIELD_LABELS = {"isbn": "ISBN", "upc": "UPC", "edition_year": "Edition year (your copy)", "cover_url": "Cover image URL", "tracklist": "Track list", "catalog_number": "Catalog number",
+                "country": "Country of release", "discogs_id": "Discogs release",
                 "discs": "Discs", "players": "Players"}
 
 
@@ -41,7 +42,7 @@ CREDIT_PHRASE = {"book": "by", "music": "by", "movie": "Directed by", "game": "D
 
 # Fields that get their own section on the details page rather than a table row.
 LIST_FIELDS = {"tracklist": ";", "cast": ","}
-HIDDEN_FIELDS = {"cover_url", "subtitle"}  # the cover and subtitle have their own places
+HIDDEN_FIELDS = {"cover_url", "subtitle", "discogs_id"}  # the cover and subtitle have their own places
 
 
 def detail_rows(item: dict) -> list[tuple[str, str]]:
@@ -183,7 +184,10 @@ def external_links(item: dict) -> list[tuple[str, str]]:
         return [("Open Library", f"https://openlibrary.org/isbn/{isbn}" if isbn
                  else f"https://openlibrary.org/search?q={quote_plus(f'{title} {who}'.strip())}")]
     if t == "music":
-        return [("MusicBrainz", f"https://musicbrainz.org/search?type=release&query={quote_plus(f'{title} {who}'.strip())}")]
+        links = [("MusicBrainz", f"https://musicbrainz.org/search?type=release&query={quote_plus(f'{title} {who}'.strip())}")]
+        if str(item["extra"].get("discogs_id") or "").isdigit():   # your exact pressing
+            links.append(("Discogs", f"https://www.discogs.com/release/{item['extra']['discogs_id']}"))
+        return links
     if t == "movie":
         query = f"{title} y:{item['year']}" if item.get("year") else title
         return [("TMDB", f"https://www.themoviedb.org/search/movie?query={quote_plus(query)}")]
@@ -250,6 +254,9 @@ def form_to_item():
     core = {k: f.get(k, "") for k in CORE_FIELDS}
     extra = {k: f.get(f"extra__{k}", "") for k in EXTRA_FIELDS.get(media_type, ())}
     extra["cover_url"] = f.get("cover_url", "")
+    if extra.get("discogs_id"):   # a pasted link works too: discogs.com/release/1234-Steely-Dan-Aja -> 1234
+        m = re.search(r"release/(\d+)", extra["discogs_id"]) or re.fullmatch(r"\s*r?(\d+)\s*", extra["discogs_id"])
+        extra["discogs_id"] = m.group(1) if m else extra["discogs_id"].strip()
     for k in COPY_FIELDS:
         extra[k] = f.get(f"extra__{k}", "")
     return media_type, core, extra

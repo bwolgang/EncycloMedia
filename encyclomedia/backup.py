@@ -33,8 +33,9 @@ AUTO_KEEP = 10                    # automatic backups kept; older ones are delet
 AUTO_EVERY = timedelta(days=1)    # how often an automatic backup is made
 STALE_AFTER = timedelta(days=14)  # after this long without a backup, the app reminds you
 
-KINDS = {"auto": "Automatic", "manual": "Made by you", "before-restore": "Before a restore"}
-_NAME = re.compile(r"^EncycloMedia-backup-(\d{4}-\d{2}-\d{2}_\d{6})-(auto|manual|before-restore)\.zip$")
+KINDS = {"auto": "Automatic", "manual": "Made by you", "before-restore": "Before a restore",
+         "before-delete": "Before a bulk delete"}
+_NAME = re.compile(r"^EncycloMedia-backup-(\d{4}-\d{2}-\d{2}_\d{6})-(auto|manual|before-restore|before-delete)\.zip$")
 
 
 class BackupError(Exception):

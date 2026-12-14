@@ -10,7 +10,8 @@
  * Reading uses the browser's own BarcodeDetector where there is one (Chrome and Edge on a Mac
  * or Android) and otherwise the bundled ZXing library (Windows, Linux, Firefox, Safari).
  * Without a camera, "Use a photo" reads the code from a picture instead.
- * Cameras only work on secure pages; EncycloMedia's own address (127.0.0.1) counts as one.
+ * Live cameras only work on secure pages; EncycloMedia's own address (127.0.0.1) counts as one, but its
+ * address on the Wi-Fi (for phones) doesn't, so there the phone's camera app is opened to take a photo.
  */
 (() => {
   const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
@@ -167,8 +168,9 @@
   async function start(deviceId) {
     stopCamera();
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      say('This browser won\'t share the camera with this page. Use a photo instead, or open EncycloMedia at ' +
-          'http://127.0.0.1 on this computer.', true);
+      // Browsers only share a live camera with secure pages, which a phone on the Wi-Fi address isn't.
+      // Photos always work: the camera app opens, and the barcode is read from the picture.
+      say('Take a photo of the barcode (tap Use a photo): it\'s read from the picture.');
       return;
     }
     say('Starting the camera…');
@@ -259,6 +261,9 @@
       opts = options || {};
       if (!dlg) build();
       dlg.showModal();
+      // No live camera here (e.g. a phone on the Wi-Fi address): open the camera app straight away,
+      // while the tap that opened the scanner still counts as the person's choice.
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) photoInput.click();
       start(null);
     },
   };

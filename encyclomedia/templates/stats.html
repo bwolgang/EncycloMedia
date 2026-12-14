@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+{% block title %}Stats · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  /* One series colour for every chart: the accent, checked for contrast and lightness on each surface. */
+  .stats { --series: #8a3b12; --series-wash: rgba(138, 59, 18, .10); --grid: var(--line); --axis: #c9c2b4; }
+  @media (prefers-color-scheme: dark) {
+    .stats { --series: #c2652f; --series-wash: rgba(194, 101, 47, .14); --axis: #4a463f; }
+  }
+  .stats h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0 0 12px; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 18px; }
+  .filters a { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+               color: var(--ink); text-decoration: none; font-size: 14px; }
+  .filters a.on { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 18px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+          color: inherit; text-decoration: none; display: block; }
+  a.tile:hover { border-color: var(--accent); }
+  .tile .label { font-size: 13px; color: var(--muted); }
+  .tile .value { font-size: 28px; font-weight: 600; margin-top: 2px; line-height: 1.15; }
+  .tile .note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .tile .note.warn { color: var(--err); }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 0 14px; align-items: start; }
+  .tile .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 6px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 14px; }
+  .panel h2 { font-size: 16px; margin: 0 0 2px; }
+  .panel .sub { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+  .none { font-size: 14px; color: var(--muted); margin: 4px 0; }
+
+  /* Growth: line chart */
+  .linechart { width: 100%; height: auto; display: block; overflow: visible; touch-action: pan-y; }
+  .linechart[data-size="narrow"] { display: none; }
+  @media (max-width: 600px) {
+    .linechart[data-size="wide"] { display: none; }
+    .linechart[data-size="narrow"] { display: block; }
+    .collabels .long { display: none; }
+    .collabels .short { display: inline; }
+  }
+  .collabels .short { display: none; }
+  .linechart .gridline { stroke: var(--grid); stroke-width: 1; }
+  .linechart .baseline { stroke: var(--axis); stroke-width: 1; }
+  .linechart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .linechart .series { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .linechart .wash { fill: var(--series-wash); }
+  .linechart .enddot, .linechart .hoverdot { fill: var(--series); stroke: var(--panel); stroke-width: 2; }
+  .linechart .crosshair { stroke: var(--muted); stroke-width: 1; }
+  .linechart .endlabel { fill: var(--ink); font-weight: 600; }
+
+  /* Decades: columns from one baseline */
+  .columns { position: relative; height: 170px; margin: 8px 0 0 34px; border-bottom: 1px solid var(--axis); }
+  .columns .ytick { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); font-size: 12px;
+                    color: var(--muted); font-variant-numeric: tabular-nums; }
+  .columns .ytick span { position: absolute; top: -8px; left: -34px; width: 28px; text-align: right; }
+  .columns .ytick:first-child { border-top: 0; }
+  .cols { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 2px; }
+  .col { flex: 1 1 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+         outline: none; cursor: default; }
+  .col .bar { width: min(24px, 70%); background: var(--series); border-radius: 4px 4px 0 0; min-height: 0; }
+  .col .cap { font-size: 12px; color: var(--ink); margin-bottom: 3px; font-variant-numeric: tabular-nums; }
+  .col:hover .bar, .col:focus-visible .bar { filter: brightness(1.18); }
+  .collabels { display: flex; gap: 2px; margin: 4px 0 0 34px; }
+  .collabels span { flex: 1 1 0; text-align: center; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .collabels b { font-weight: 400; }
+
+  /* Ranked bars: name, bar, number */
+  .ranked { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+  .ranked li { display: grid; grid-template-columns: minmax(90px, 38%) 1fr; gap: 10px; align-items: center;
+               font-size: 14px; outline: none; border-radius: 4px; }
+  .ranked .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ranked .name a { color: inherit; text-decoration: none; }
+  .ranked .name a:hover { text-decoration: underline; }
+  .ranked .track { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .ranked .bar { height: 12px; background: var(--series); border-radius: 0 4px 4px 0; flex: none; min-width: 2px; }
+  .ranked .num { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .ranked li.other .bar { background: var(--muted); opacity: .55; }
+  .ranked li:hover .bar, .ranked li:focus-visible .bar { filter: brightness(1.18); }
+  @media (max-width: 520px) { .ranked li { grid-template-columns: 1fr; gap: 3px; } }
+
+  details.table { margin-top: 10px; font-size: 13px; }
+  details.table summary { color: var(--muted); cursor: pointer; }
+  details.table table { border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  details.table td, details.table th { padding: 3px 14px 3px 0; text-align: left; border-bottom: 1px solid var(--line); }
+  details.table td.n, details.table th.n { text-align: right; }
+
+  .tip { position: fixed; z-index: 50; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
+         border-radius: 8px; padding: 6px 10px; box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 13px; }
+  .tip b { display: block; font-size: 15px; }
+  .tip span { color: var(--muted); }
+</style>
+{% endblock %}
+{% block content %}
+{% macro table(rows, head, name_href=None) %}
+  <details class="table"><summary>Show as a table</summary>
+    <table><tr><th>{{ head }}</th><th class="n">Items</th></tr>
+      {% for name, n in rows %}<tr><td>{{ name }}</td><td class="n">{{ '{:,}'.format(n) }}</td></tr>{% endfor %}
+    </table></details>
+{% endmacro %}
+{% macro ranked(rows, link=None, unit='item') %}
+  {% set most = rows|map(attribute=1)|max if rows else 1 %}
+  {% set total = s.total or 1 %}
+  <ul class="ranked">
+    {% for name, n in rows %}
+    <li class="{{ 'other' if name == 'Other' and loop.last }}" tabindex="0"
+        data-tip="{{ '{:,}'.format(n) }} {{ unit }}{{ '' if n == 1 else 's' }}" data-tip-sub="{{ name }} · {{ (100 * n / total)|round(0)|int }}% of {{ 'these' if t else 'all' }}">
+      <span class="name">{% if link and not (name == 'Other' and loop.last) %}<a href="{{ link(name) }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</span>
+      <span class="track"><span class="bar" style="width: calc((100% - 44px) * {{ n / most }})"></span><span class="num">{{ '{:,}'.format(n) }}</span></span>
+    </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}
+
+<div class="stats">
+<h1>Stats</h1>
+<nav class="filters" aria-label="Media type">
+  <a href="{{ url_for('stats.stats_page') }}" class="{{ 'on' if not t }}">Everything</a>
+  {% for mt in MEDIA_TYPES %}<a href="{{ url_for('stats.stats_page', type=mt) }}" class="{{ 'on' if t == mt }}">{{ TYPE_TITLE[mt] }}</a>{% endfor %}
+</nav>
+
+<div class="tiles">
+  <div class="tile"><div class="label">{{ TYPE_TITLE[t] if t else 'Items' }}</div><div class="value">{{ '{:,}'.format(s.total) }}</div>
+    <div class="note">{{ '{:,}'.format(s.added_this_month) }} added this month</div></div>
+  {% if not t %}
+    {% for mt in MEDIA_TYPES %}
+    <a class="tile" href="{{ url_for('stats.stats_page', type=mt) }}"><div class="label"><span class="dot t-{{ mt }}"></span>{{ TYPE_TITLE[mt] }}</div>
+      <div class="value">{{ '{:,}'.format(s.by_type[mt]) }}</div></a>
+    {% endfor %}
+  {% endif %}
+  <div class="tile"><div class="label">Added this year</div><div class="value">{{ '{:,}'.format(s.added_this_year) }}</div></div>
+  <a class="tile" href="{{ url_for('loans.loans_page') }}"><div class="label">On loan</div><div class="value">{{ '{:,}'.format(s.on_loan) }}</div>
+    {% if s.overdue %}<div class="note warn">{{ s.overdue }} overdue</div>{% else %}<div class="note">{{ '{:,}'.format(s.loans_ever) }} loan{{ '' if s.loans_ever == 1 else 's' }} ever</div>{% endif %}</a>
+  <a class="tile" href="{{ url_for('collections.collections_page') }}"><div class="label">In collections</div><div class="value">{{ '{:,}'.format(s.in_collections) }}</div>
+    <div class="note">across {{ s.collections }} collection{{ '' if s.collections == 1 else 's' }}</div></a>
+</div>
+
+{% if not s.total %}
+  <div class="panel"><p class="none">Nothing to count yet. Add some {{ (TYPE_TITLE[t]|lower) if t else 'items' }} and come back.</p></div>
+{% else %}
+
+<section class="panel">
+  <h2>How your {{ 'collection' if not t else (TYPE_TITLE[t]|lower ~ (' collection' if t == 'music' else '')) }} has grown</h2>
+  <p class="sub">{{ TYPE_TITLE[t] if t else 'Items' }} in the catalog at the end of each month, by the date they were added.</p>
+  {% if growth %}
+  {% for g, size in ((growth, 'wide'), (growth_narrow, 'narrow')) %}
+  <svg class="linechart" data-size="{{ size }}" viewBox="0 0 {{ g.width }} {{ g.height }}" role="img"
+       aria-label="{{ '{:,}'.format(s.growth[0][1]) }} at the end of {{ month_name(s.growth[0][0], false) }}, {{ '{:,}'.format(s.growth[-1][1]) }} now">
+    {% for tk in g.yticks %}
+      <line class="{{ 'baseline' if loop.first else 'gridline' }}" x1="{{ g.left }}" x2="{{ g.right }}" y1="{{ tk.y }}" y2="{{ tk.y }}"/>
+      <text x="{{ g.left - 8 }}" y="{{ tk.y + 4 }}" text-anchor="end">{{ tk.label }}</text>
+    {% endfor %}
+    {% for tk in g.xticks %}<text x="{{ tk.x }}" y="{{ g.base + 20 }}" text-anchor="middle">{{ tk.label }}</text>{% endfor %}
+    <path class="wash" d="{{ g.area }}"/>
+    <path class="series" d="{{ g.line }}"/>
+    {% set last = g.points[-1] %}
+    <circle class="enddot" cx="{{ last.x }}" cy="{{ last.y }}" r="4"/>
+    <text class="endlabel" x="{{ last.x - 8 }}" y="{{ last.y - 10 }}" text-anchor="end">{{ '{:,}'.format(last.n) }}</text>
+    <line class="crosshair" x1="0" x2="0" y1="{{ g.yticks[-1].y }}" y2="{{ g.base }}" visibility="hidden"/>
+    <circle class="hoverdot" r="4" visibility="hidden"/>
+  </svg>
+  <script type="application/json" class="growth-points">{{ g.points|tojson }}</script>
+  {% endfor %}
+  {% else %}
+    <p class="none">All {{ '{:,}'.format(s.total) }} were added in {{ month_name(s.growth[0][0], false) }}. Come back next month to see it grow.</p>
+  {% endif %}
+  <details class="table"><summary>Show as a table</summary>
+    <table><tr><th>End of</th><th class="n">{{ TYPE_TITLE[t] if t else 'Items' }}</th></tr>
+      {% for k, n in s.growth|reverse %}<tr><td>{{ month_name(k, false) }}</td><td class="n">{{ '{:,}'.format(n) }}</td></tr>{% endfor %}
+    </table></details>
+</section>
+
+<section class="panel">
+  <h2>When they came out</h2>
+  <p class="sub">By decade of original release{% if s.no_year %} · {{ s.no_year }} without a year aren't shown{% endif %}.</p>
+  {% if s.decades %}
+  {% set dmax = decade_ticks[-1] or 1 %}
+  <div class="columns" role="img" aria-label="Items by decade of release">
+    {% for tk in decade_ticks|reverse %}<div class="ytick" style="top: {{ 100 * (1 - tk / dmax) }}%"><span>{{ '{:,}'.format(tk) }}</span></div>{% endfor %}
+    <div class="cols">
+      {% for d, n in s.decades %}
+      <div class="col" tabindex="0" data-tip="{{ '{:,}'.format(n) }} item{{ '' if n == 1 else 's' }}" data-tip-sub="Released in the {{ d }}">
+        {% if n %}<span class="cap">{{ '{:,}'.format(n) }}</span>{% endif %}
+        <div class="bar" style="height: {{ 100 * n / dmax }}%"></div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="collabels">{% for d, n in s.decades %}<span>{% if loop.length <= 12 or loop.index0 % 2 == 0 %}<b class="long">{{ d }}</b><b class="short">’{{ d[2:] }}</b>{% endif %}</span>{% endfor %}</div>
+  {{ table(s.decades, 'Decade') }}
+  {% else %}<p class="none">None have a release year yet.</p>{% endif %}
+</section>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>Formats</h2>
+    {% if s.formats %}{{ ranked(s.formats) }}{{ table(s.formats, 'Format') }}{% else %}<p class="none">No formats recorded yet.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>Top genres</h2>
+    <p class="sub">An item with several genres counts in each.</p>
+    {% if s.genres %}{{ ranked(s.genres, link=genre_link) }}{{ table(s.genres, 'Genre') }}
+    {% else %}<p class="none">No genres yet.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>Most collected {{ who|lower }}</h2>
+    {% if s.creators %}{{ ranked(s.creators, link=creator_link) }}{{ table(s.creators, who[:-1]) }}{% else %}<p class="none">No {{ who|lower }} recorded yet.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>Where they're kept</h2>
+    {% if s.locations %}{{ ranked(s.locations, link=location_link) }}{{ table(s.locations, 'Location') }}
+    {% else %}<p class="none">No locations recorded yet. Select items on a browse page to set where they're kept.</p>{% endif %}
+  </section>
+  {% if s.loans_ever %}
+  <section class="panel">
+    <h2>Who borrows the most</h2>
+    {{ ranked(s.borrowers, unit='loan') }}{{ table(s.borrowers, 'Borrower') }}
+  </section>
+  <section class="panel">
+    <h2>Most borrowed</h2>
+    {% set mb = [] %}{% for it, n in s.most_borrowed %}{% set _ = mb.append([it.title, n]) %}{% endfor %}
+    {{ ranked(mb, link=title_link, unit='loan') }}{{ table(mb, 'Item') }}
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+</div>
+
+<div class="tip" id="tip" hidden><b></b><span></span></div>
+<script>
+(() => {
+  const tip = document.getElementById('tip'), big = tip.querySelector('b'), small = tip.querySelector('span');
+  function show(value, label, x, y) {
+    big.textContent = value; small.textContent = label;   // text only: names come from your catalog
+    tip.hidden = false;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.min(x + 14, innerWidth - w - 8) + 'px';
+    tip.style.top = Math.max(8, y - h - 12) + 'px';
+  }
+  const hide = () => { tip.hidden = true; };
+  document.querySelectorAll('[data-tip]').forEach(el => {
+    el.addEventListener('pointermove', e => show(el.dataset.tip, el.dataset.tipSub, e.clientX, e.clientY));
+    el.addEventListener('pointerleave', hide);
+    el.addEventListener('focus', () => { const r = el.getBoundingClientRect(); show(el.dataset.tip, el.dataset.tipSub, r.left + r.width / 2, r.top); });
+    el.addEventListener('blur', hide);
+  });
+  // Growth chart: a crosshair that snaps to the nearest month (on whichever drawing is showing).
+  document.querySelectorAll('svg.linechart').forEach(svg => {
+    const pts = JSON.parse(svg.nextElementSibling.textContent);
+    const cross = svg.querySelector('.crosshair'), dot = svg.querySelector('.hoverdot');
+    svg.addEventListener('pointermove', e => {
+      const m = svg.getScreenCTM();
+      const x = (e.clientX - m.e) / m.a;
+      const p = pts.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
+      cross.setAttribute('x1', p.x); cross.setAttribute('x2', p.x); cross.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', p.x); dot.setAttribute('cy', p.y); dot.setAttribute('visibility', 'visible');
+      show(`${p.n.toLocaleString()} {{ (TYPE_TITLE[t]|lower) if t else 'items' }}`, `End of ${p.label}`,
+           m.e + p.x * m.a, m.f + p.y * m.d);
+    });
+    svg.addEventListener('pointerleave', () => { hide(); cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
+  });
+})();
+</script>
+{% endblock %}

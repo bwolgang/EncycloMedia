@@ -3,6 +3,7 @@ Auto-fill item details from free online databases.
 
     book   Open Library   by ISBN or title          no key needed
     music  MusicBrainz    by barcode or title       no key needed (1 request/second limit)
+    pressings     Discogs     by artist + title, barcode or catalog number   free personal token needed
     barcodes for movies, games (and albums MusicBrainz lacks): UPCitemdb gives the product name,
            which is then searched as a title (no key; about 100 lookups a day)
     movie  Wikipedia      by title                  no key needed (Wikidata + Wikipedia)
@@ -41,7 +42,7 @@ USER_AGENT = (f"EncycloMedia/{__version__} (https://github.com/bwolgang/EncycloM
 
 # Optional keys for TMDB (movies) and IGDB (games), set from the Settings page.
 # Environment variables of the same names work too.
-KEY_NAMES = ("TMDB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET")
+KEY_NAMES = ("TMDB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET", "DISCOGS_TOKEN")
 _keys: dict[str, str] = {}
 
 
@@ -721,6 +722,150 @@ def wikipedia_search(media_type: str, query: str, limit=5) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- entry point
+# --------------------------------------------------------------------------- Discogs (pressings)
+# MusicBrainz describes the album; Discogs describes the exact pressing in your hands: label and
+# catalog number, country, year of that pressing, and format details ("LP, Reissue, 180 Gram").
+# Searching Discogs needs a free personal token (discogs.com/settings/developers), entered on the
+# Settings page. Discogs asks apps to credit it: "Data provided by Discogs."
+DISCOGS = "https://api.discogs.com"
+_dg_lock = threading.Lock()
+_last_dg_call = 0.0
+_dg_cache: dict = {}
+DG_SPACING = 1.05                # Discogs allows 60 requests a minute with a token
+# Format words that say what kind of record it is rather than which pressing: not worth
+# repeating in the Edition field, where "Reissue, 180 Gram, Gatefold" is what's useful.
+_GENERIC_FORMAT = {"lp", "album", "ep", "single", "compilation", "mini-album", "maxi-single", "12\"", "10\"", "7\"",
+                   "33 ⅓ rpm", "45 rpm", "78 rpm", "stereo", "cd", "cdr", "vinyl", "cassette", "file", "mp3", "flac"}
+_DISCOGS_FORMAT = {"Vinyl": "Vinyl", "CD": "CD", "Cassette": "Cassette", "SACD": "SACD", "CDr": "CD-R",
+                   "Blu-ray": "Blu-ray", "DVD": "DVD", "File": "Digital", "Box Set": "Box set", "Reel-To-Reel": "Reel-to-reel",
+                   "Minidisc": "MiniDisc", "8-Track Cartridge": "8-track"}
+
+
+def discogs_ready() -> bool:
+    return bool(get_key("DISCOGS_TOKEN"))
+
+
+def _discogs(path, params=None):
+    """Call Discogs with your token, one call at a time and about a second apart."""
+    global _last_dg_call
+    token = get_key("DISCOGS_TOKEN")
+    if not token:
+        raise MetadataError("Discogs needs a free personal token: add it on the Settings page.")
+    key = (path, tuple(sorted((params or {}).items())))
+    hit = _dg_cache.get(key)
+    if hit and time.monotonic() - hit[0] < 600:
+        return hit[1]
+    with _dg_lock:
+        wait = DG_SPACING - (time.monotonic() - _last_dg_call)
+        if wait > 0:
+            time.sleep(wait)
+        _last_dg_call = time.monotonic()
+        try:
+            data = _http(f"{DISCOGS}{path}", params, headers={"Authorization": f"Discogs token={token}"})
+        except MetadataError as e:
+            if "HTTP 401" in str(e):
+                raise MetadataError("Discogs didn't accept your token. Check it on the Settings page.") from None
+            if "HTTP 429" in str(e):
+                raise MetadataError("Discogs asks for a slower pace (60 lookups a minute). Wait a moment and try again.") from None
+            if "HTTP 404" in str(e):
+                raise MetadataError("Discogs has no release with that ID.") from None
+            raise
+    _dg_cache[key] = (time.monotonic(), data)
+    if len(_dg_cache) > 200:
+        for old in sorted(_dg_cache, key=lambda k: _dg_cache[k][0])[:50]:
+            _dg_cache.pop(old, None)
+    return data
+
+
+def _dg_name(name) -> str:
+    """Discogs tells namesakes apart with a number ("Nirvana (2)") and marks name variations with *."""
+    return re.sub(r"\s*\(\d+\)$", "", str(name or "").strip()).rstrip("*").strip()
+
+
+def _dg_edition(descriptions, text=None) -> str | None:
+    words = [d for d in (descriptions or []) if d and d.casefold() not in _GENERIC_FORMAT]
+    words += [t.strip() for t in re.split(r",\s*", text or "") if t.strip()]
+    return ", ".join(dict.fromkeys(words)) or None
+
+
+def parse_discogs_search(r: dict) -> dict:
+    """One pressing in a list: "Steely Dan - Aja", 1977, US, Vinyl/LP/Album, ABC Records AB-1006."""
+    artist, _, title = str(r.get("title") or "").partition(" - ")
+    if not title:
+        artist, title = "", artist
+    formats = r.get("format") or []
+    labels = r.get("label") or []
+    barcodes = [re.sub(r"\D", "", b) for b in r.get("barcode") or []]
+    cand = _candidate(
+        "music", title.strip(), "Discogs", creator=_dg_name(artist) or None, year=None,
+        format=_DISCOGS_FORMAT.get(formats[0], formats[0]) if formats else None,
+        extra={"label": _dg_name(labels[0]) if labels else None, "catalog_number": r.get("catno") if r.get("catno") != "none" else None,
+               "country": r.get("country"), "edition_year": _year(r.get("year")),
+               "barcode": next((b for b in barcodes if len(b) in (12, 13)), None),
+               "edition": _dg_edition(formats[1:]), "discogs_id": r.get("id"),
+               "cover_url": r.get("cover_image") if r.get("cover_image") and "spacer.gif" not in r.get("cover_image") else None},
+    )
+    cand["kind"] = " · ".join(x for x in (", ".join(formats), r.get("country"), str(r.get("year") or "") or None,
+                                         " ".join(x for x in (_dg_name(labels[0]) if labels else None, cand["extra"].get("catalog_number")) if x) or None) if x)
+    cand["details"] = {"type": "music", "id": f"discogs:{r['id']}"} if r.get("id") else None
+    return cand
+
+
+def parse_discogs_release(d: dict, original_year=None) -> dict:
+    """Everything about one pressing. `year` stays the album's original year (from its Discogs
+    "master", when there is one); the pressing's own year goes in edition_year."""
+    artists = d.get("artists") or []
+    creator = "".join(_dg_name(a.get("anv") or a.get("name")) + (f" {a['join']} " if a.get("join") and a["join"] != "," else
+                      (", " if a.get("join") == "," else "")) for a in artists).strip(" ,") or None
+    formats = d.get("formats") or [{}]
+    labels = d.get("labels") or []
+    tracks = [t.get("title") for t in d.get("tracklist") or [] if t.get("title") and t.get("type_", "track") == "track"]
+    barcode = next((re.sub(r"\D", "", i.get("value", "")) for i in d.get("identifiers") or []
+                    if i.get("type") == "Barcode" and len(re.sub(r"\D", "", i.get("value", ""))) in (12, 13)), None)
+    image = next((i.get("uri") for i in d.get("images") or [] if i.get("type") == "primary"), None) or \
+        next((i.get("uri") for i in d.get("images") or []), None)
+    main = formats[0].get("name")
+    discs = sum(int(f.get("qty") or 0) for f in formats if f.get("name") == main) or None
+    genre = ", ".join(dict.fromkeys([*(d.get("styles") or [])[:2], *(d.get("genres") or [])[:1]])) or None
+    return _candidate(
+        "music", d.get("title"), "Discogs", creator=creator, year=original_year or d.get("year") or None,
+        genre=genre, format=_DISCOGS_FORMAT.get(main, main),
+        extra={"label": _dg_name(labels[0].get("name")) if labels else None,
+               "catalog_number": labels[0].get("catno") if labels and labels[0].get("catno") != "none" else None,
+               "country": d.get("country"), "edition_year": d.get("year") or None, "barcode": barcode,
+               "edition": _dg_edition(formats[0].get("descriptions"), formats[0].get("text")),
+               "discs": discs if discs and discs > 1 else None, "tracklist": "; ".join(tracks) or None,
+               "discogs_id": d.get("id"), "cover_url": image},
+    )
+
+
+def discogs_search(artist="", title="", barcode="", catno="", query="", limit=25) -> list[dict]:
+    """Pressings on Discogs, oldest first (the original pressing usually leads)."""
+    params = {"type": "release", "per_page": min(int(limit), 100)}
+    for key, value in (("artist", artist), ("release_title", title), ("barcode", re.sub(r"\D", "", barcode or "")),
+                       ("catno", catno), ("q", query)):
+        if str(value or "").strip():
+            params[key] = str(value).strip()
+    if len(params) == 2:
+        raise MetadataError("Enter the album and artist (or a barcode or catalog number) to find pressings.")
+    results = [parse_discogs_search(r) for r in _discogs("/database/search", params).get("results", [])]
+    return sorted(results, key=lambda c: (c["extra"].get("edition_year") is None, c["extra"].get("edition_year") or 0))
+
+
+def discogs_details(release_id) -> dict:
+    release_id = re.sub(r"\D", "", str(release_id))
+    if not release_id:
+        raise MetadataError("Enter a Discogs release ID or link.")
+    d = _discogs(f"/releases/{release_id}")
+    original = None
+    if d.get("master_id"):
+        try:
+            original = _discogs(f"/masters/{d['master_id']}").get("year") or None
+        except MetadataError:
+            original = None   # the pressing's details are still worth having
+    return parse_discogs_release(d, original)
+
+
 # --------------------------------------------------------------------------- barcodes on products
 # UPCitemdb's free lookup (no key; about 100 lookups a day, one every few seconds) turns a
 # product barcode into a product name like "Dune (Blu-ray + Digital)". EncycloMedia uses it for
@@ -847,6 +992,8 @@ def by_product(media_type: str, code: str, limit=5) -> list[dict]:
 def details(media_type: str, ident: str) -> dict:
     """Full details for a search result that was listed briefly (currently: albums)."""
     if media_type == "music":
+        if str(ident).startswith("discogs:"):
+            return discogs_details(ident.split(":", 1)[1])
         return music_details(ident)
     raise MetadataError(f"No further details to look up for {media_type}.")
 
@@ -864,6 +1011,10 @@ def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5) -> 
     if media_type == "book":
         return books_by_isbn(code) if code else books_by_title(query, limit)
     if media_type == "music":
+        if code and not query and discogs_ready():   # Discogs names the exact pressing
+            found = discogs_search(barcode=code, limit=limit)
+            if found:
+                return found
         results = music_search(query=query, barcode=code, limit=limit)
         if code and not query and not results:   # a pressing MusicBrainz doesn't have
             return by_product(media_type, code, limit)

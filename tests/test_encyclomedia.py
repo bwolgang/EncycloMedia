@@ -394,18 +394,18 @@ def test_web_settings_page_saves_keys_without_showing_them(tmp_path, monkeypatch
     assert "Not set: using Wikipedia" in page and "not endorsed or certified by TMDB" in page
     assert page.count("with facts from Wikidata") == 2           # movies and games
     client.post("/settings", data={"TMDB_API_KEY": " secret-tmdb-key "})
-    assert Catalog(db).settings() == {"TMDB_API_KEY": "secret-tmdb-key"}
+    assert {k: v for k, v in Catalog(db).settings().items() if k != "secret_key"} == {"TMDB_API_KEY": "secret-tmdb-key"}
     assert metadata.source_for("movie") == "TMDB"
     page = client.get("/settings").get_data(as_text=True)
     assert "secret-tmdb-key" not in page and "✓ Key saved" in page and "<b>TMDB</b>" in page
     client.post("/settings", data={"TMDB_API_KEY": ""})             # blank keeps it
-    assert Catalog(db).settings() == {"TMDB_API_KEY": "secret-tmdb-key"}
+    assert {k: v for k, v in Catalog(db).settings().items() if k != "secret_key"} == {"TMDB_API_KEY": "secret-tmdb-key"}
     # A restarted app picks the saved key up again.
     metadata.set_keys({})
     create_app(db)
     assert metadata.source_for("movie") == "TMDB"
     client.post("/settings", data={"clear_TMDB_API_KEY": "1"})
-    assert Catalog(db).settings() == {} and metadata.source_for("movie") == "Wikipedia"
+    assert set(Catalog(db).settings()) == {"secret_key"} and metadata.source_for("movie") == "Wikipedia"
     assert 'href="/settings"' in client.get("/").get_data(as_text=True)
 
 
@@ -2977,3 +2977,322 @@ console.log(JSON.stringify([s.valid('9780441013593'), s.valid('9780441013594'), 
   s.valid('045496596430'), s.valid('96385074'), s.valid('04252614'), s.upcEToA('04252614'), s.valid('12345')]));"""
     out = subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == [True, False, True, False, True, True, "042100005264", False]
+
+
+# ---------------------------------------------------------------- bulk edits
+def test_bulk_update_actions(cat):
+    ids = [it["id"] for it in cat.list()]
+    assert cat.bulk_update(ids, "location", "Shelf 2") == len(ids)
+    assert cat.bulk_update(ids, "location", "Shelf 2") == 0                     # nothing to change
+    assert {it["extra"]["location"] for it in cat.list()} == {"Shelf 2"}
+    assert cat.bulk_update(ids[:1], "location", "") == 1
+    assert "location" not in cat.get(ids[0])["extra"]                           # blank clears it
+    cat.bulk_update(ids, "add_genres", "Classic, sci-fi")
+    assert all("Classic" in it["genres"] for it in cat.list())
+    assert cat.bulk_update(ids, "remove_genre", "classic") == len(ids)
+    cat.bulk_update(ids, "add_tags", "favourite, all-time")
+    cat.bulk_update(ids, "remove_tag", "ALL-TIME")
+    assert {it["tags"].split(", ")[-1] for it in cat.list()} == {"favourite"}
+    assert cat.bulk_update(ids, "collect", "Top Picks") == len(ids)
+    assert len(cat.get_collection(cat.collection_by_name("top picks")["id"])["items"]) == len(ids)
+    assert cat.bulk_update(ids, "format", "Paperback") == len(ids)
+    with pytest.raises(ValueError):
+        cat.bulk_update(ids, "add_genres", " ")
+    with pytest.raises(ValueError):
+        cat.bulk_update(ids, "explode", "")
+    assert cat.bulk_update(ids[:2], "delete") == 2 and len(cat.list()) == len(ids) - 2
+
+
+def test_bulk_edit_page(tmp_path):
+    db = tmp_path / "cat.db"
+    c = Catalog(db)
+    a = c.add("music", "Aja", creator="Steely Dan", year=1977, format="CD")
+    b = c.add("music", "Aja", creator="Steely Dan", year=1977, format="Vinyl")
+    g = c.add("music", "Gaucho", creator="Steely Dan", year=1980)
+    c.conn.close()
+    app = create_app(db)
+    app.testing = True
+    web = app.test_client()
+    page = web.get("/music").get_data(as_text=True)
+    assert 'id="selectBtn"' in page and 'id="bulkForm"' in page
+    assert f'value="{a},{b}"' in page                      # the grouped card selects both copies
+    resp = web.post("/bulk", data={"ids": [f"{a},{b}", str(g)], "action": "location", "value": "Record shelf",
+                                   "next": "/music?sort=newest"})
+    assert resp.headers["Location"].endswith("/music?sort=newest")
+    assert "Set the location of 3 items." in web.get("/music").get_data(as_text=True)
+    assert {Catalog(db).get(i)["extra"]["location"] for i in (a, b, g)} == {"Record shelf"}
+    assert web.post("/bulk", data={"ids": [str(g)], "action": "location", "next": "//evil.example"}
+                    ).headers["Location"] == "/"            # only ever back to a page of this app
+    resp = web.post("/bulk", data={"ids": [str(g)], "action": "delete"}, follow_redirects=True)
+    text = resp.get_data(as_text=True)
+    assert "Deleted 1 item." in text and "-before-delete.zip" in text
+    assert Catalog(db).get(g) is None
+    assert [b["kind"] for b in backup.list_backups(tmp_path / "cat_backups")][0] == "before-delete"
+    assert "Select some items first" in web.post("/bulk", data={"action": "delete"}, follow_redirects=True
+                                                 ).get_data(as_text=True)
+
+
+# ---------------------------------------------------------------- stats
+def test_stats_numbers(tmp_path):
+    c = Catalog(tmp_path / "s.db")
+    a = c.add("music", "Aja", creator="Steely Dan", year=1977, format="Vinyl", genre="Jazz Rock",
+              extra={"location": "Crate 1"})
+    b = c.add("music", "Gaucho", creator="steely dan", year=1980, format="vinyl", genre="Jazz Rock, Pop")
+    c.add("music", "Kind of Blue", creator="Miles Davis", year=1959, format="CD")
+    c.add("book", "Dune", creator="Frank Herbert", year=1965)
+    c.add("movie", "Arrival", creator="Denis Villeneuve")
+    for item_id, month in ((a, "2026-01"), (b, "2026-03")):
+        c.conn.execute("UPDATE items SET added_at = ? WHERE id = ?", (f"{month}-10 12:00:00", item_id))
+    c.conn.execute("UPDATE items SET added_at = '2026-03-02 09:00:00' WHERE added_at > '2026-04'")
+    c.conn.commit()
+    c.lend(a, "Chris")
+    c.return_item(a)
+    c.lend(a, "Chris")
+    c.lend(b, "Sam", loaned_on="2026-01-01", due_on="2026-02-01")
+    s = c.stats(today=date(2026, 4, 20))
+    assert s["total"] == 5 and s["by_type"] == {"book": 1, "music": 3, "movie": 1, "game": 0}
+    assert s["growth"] == [("2026-01", 1), ("2026-02", 1), ("2026-03", 5), ("2026-04", 5)]
+    assert s["added_this_year"] == 5 and s["added_this_month"] == 0
+    assert s["decades"] == [("1950s", 1), ("1960s", 1), ("1970s", 1), ("1980s", 1)] and s["no_year"] == 1
+    assert s["formats"] == [["Vinyl", 2], ["CD", 1]]          # spelled either way, counted together
+    assert s["creators"][0] == ["Steely Dan", 2]
+    assert s["on_loan"] == 2 and s["overdue"] == 1 and s["loans_ever"] == 3
+    assert s["borrowers"] == [["Chris", 2], ["Sam", 1]] and s["most_borrowed"][0][0]["title"] == "Aja"
+    music = c.stats("music", today=date(2026, 4, 20))
+    assert music["total"] == 3 and music["by_type"] == {"music": 3}
+    assert music["genres"] == [["Jazz Rock", 2], ["Pop", 1]] and music["locations"] == [["Crate 1", 1]]
+    many = Catalog(tmp_path / "m.db")
+    for n in range(12):
+        many.add("game", f"G{n}", format=f"Format {n}")
+    formats = many.stats()["formats"]
+    assert len(formats) == 8 and formats[-1] == ["Other", 5]   # the tail folds into Other
+
+
+def test_stats_page(client):
+    page = client.get("/stats").get_data(as_text=True)
+    assert "How your collection has grown" in page and "Formats" in page and 'id="tip"' in page
+    assert "Show as a table" in page
+    page = client.get("/stats?type=movie").get_data(as_text=True)
+    assert 'class="on">Movies' in page.replace('href="/stats?type=movie" ', "")
+    assert "Stats" in client.get("/").get_data(as_text=True)             # in the ☰ menu
+    from encyclomedia.views.stats import line_chart, nice_ticks
+    assert nice_ticks(48) == [0, 20, 40, 60] and nice_ticks(7) == [0, 2, 4, 6, 8]
+    chart = line_chart([("2026-01", 3), ("2026-02", 9)])
+    assert chart["points"][-1]["n"] == 9 and chart["line"].startswith("M")
+    assert line_chart([("2026-01", 3)]) is None
+
+
+# ---------------------------------------------------------------- Discogs
+DISCOGS_SEARCH = {"pagination": {"items": 2}, "results": [
+    {"id": 13521542, "type": "release", "title": "Steely Dan - Aja", "year": "2019", "country": "US",
+     "format": ["Vinyl", "LP", "Album", "Reissue", "Remastered", "180 Gram"], "label": ["Geffen Records", "UMe"],
+     "catno": "B0029849-01", "barcode": ["602577428288", "B0029849-01 A"], "master_id": 35893,
+     "cover_image": "https://i.discogs.com/aja-2019.jpg"},
+    {"id": 1046227, "type": "release", "title": "Steely Dan - Aja", "year": "1977", "country": "US",
+     "format": ["Vinyl", "LP", "Album", "Gatefold"], "label": ["ABC Records"], "catno": "AB-1006",
+     "barcode": [], "master_id": 35893, "cover_image": "https://st.discogs.com/images/spacer.gif"},
+]}
+DISCOGS_RELEASE = {
+    "id": 13521542, "title": "Aja", "year": 2019, "country": "US", "master_id": 35893,
+    "artists": [{"name": "Steely Dan", "anv": "", "join": ""}],
+    "labels": [{"name": "Geffen Records", "catno": "B0029849-01"}, {"name": "UMe", "catno": "none"}],
+    "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP", "Album", "Reissue", "Remastered", "180 Gram"],
+                 "text": "Gatefold"}],
+    "tracklist": [{"position": "", "type_": "heading", "title": "Side A"},
+                  {"position": "A1", "type_": "track", "title": "Black Cow"},
+                  {"position": "A2", "type_": "track", "title": "Aja"}],
+    "genres": ["Jazz", "Rock"], "styles": ["Jazz-Rock", "Soft Rock"],
+    "identifiers": [{"type": "Barcode", "value": "6 02577 42828 8"}, {"type": "Matrix / Runout", "value": "B0029849-01 A"}],
+    "images": [{"type": "secondary", "uri": "https://i.discogs.com/back.jpg"},
+               {"type": "primary", "uri": "https://i.discogs.com/front.jpg"}],
+}
+
+
+@pytest.fixture
+def discogs(monkeypatch):
+    calls = []
+
+    def fake(url, params=None, headers=None, **kw):
+        calls.append((url, dict(params or {}), dict(headers or {})))
+        if url.endswith("/database/search"):
+            if params.get("barcode") == "000000000000":
+                return {"results": []}
+            return DISCOGS_SEARCH
+        if url.endswith("/releases/13521542"):
+            return DISCOGS_RELEASE
+        if url.endswith("/masters/35893"):
+            return {"id": 35893, "year": 1977, "title": "Aja"}
+        raise metadata.MetadataError("api.discogs.com returned HTTP 404")
+    monkeypatch.setattr(metadata, "_http", fake)
+    monkeypatch.setattr(metadata, "DG_SPACING", 0)
+    metadata._dg_cache.clear()
+    metadata.set_keys({"DISCOGS_TOKEN": "tok123"})
+    yield calls
+    metadata.set_keys({})
+
+
+def test_discogs_pressings_and_details(discogs):
+    found = metadata.discogs_search(artist="Steely Dan", title="Aja")
+    assert [c["extra"]["edition_year"] for c in found] == [1977, 2019]          # oldest pressing first
+    original, reissue = found
+    assert original["extra"]["catalog_number"] == "AB-1006" and original["extra"]["label"] == "ABC Records"
+    assert "cover_url" not in original["extra"]                                  # Discogs' blank placeholder
+    assert reissue["extra"]["barcode"] == "602577428288" and reissue["format"] == "Vinyl"
+    assert reissue["extra"]["edition"] == "Reissue, Remastered, 180 Gram"
+    assert reissue["details"] == {"type": "music", "id": "discogs:13521542"}
+    url, params, headers = discogs[0]
+    assert params["artist"] == "Steely Dan" and params["release_title"] == "Aja" and params["type"] == "release"
+    assert headers["Authorization"] == "Discogs token=tok123"
+    full = metadata.details("music", "discogs:13521542")
+    assert full["year"] == 1977 and full["extra"]["edition_year"] == 2019     # original year vs this pressing's
+    assert full["extra"]["tracklist"] == "Black Cow; Aja"                      # headings left out
+    assert full["extra"]["edition"] == "Reissue, Remastered, 180 Gram, Gatefold"
+    assert full["extra"]["cover_url"].endswith("front.jpg") and full["extra"]["barcode"] == "602577428288"
+    assert full["genre"] == "Jazz-Rock, Soft Rock, Jazz" and full["creator"] == "Steely Dan"
+    assert metadata._dg_name("Nirvana (2)") == "Nirvana" and metadata._dg_name("Prince*") == "Prince"
+
+
+def test_discogs_barcodes_and_token(discogs, monkeypatch):
+    first = metadata.lookup("music", "602577428288")
+    assert first[0]["source"] == "Discogs" and discogs[-1][1]["barcode"] == "602577428288"
+    monkeypatch.setattr(metadata, "music_search", lambda query="", barcode="", limit=5: [
+        metadata._candidate("music", "Aja", "MusicBrainz")])
+    assert metadata.lookup("music", "000000000000")[0]["source"] == "MusicBrainz"   # not on Discogs: MusicBrainz
+    metadata.set_keys({})
+    assert not metadata.discogs_ready()
+    with pytest.raises(metadata.MetadataError, match="Settings"):
+        metadata.discogs_search(artist="Steely Dan", title="Aja")
+
+
+def test_pressings_api_and_form(client, discogs):
+    resp = client.get("/api/pressings?artist=Steely+Dan&title=Aja")
+    data = resp.get_json()
+    assert resp.status_code == 200 and len(data["results"]) == 2 and data["exact"] is False
+    data = client.get("/api/pressings?barcode=602577428288&artist=Steely+Dan&title=Aja").get_json()
+    assert data["exact"] is True
+    data = client.get("/api/pressings?discogs_id=https://www.discogs.com/release/13521542-Steely-Dan-Aja").get_json()
+    assert data["results"][0]["extra"]["catalog_number"] == "B0029849-01"
+    assert client.get("/api/pressings").status_code == 400
+    page = client.get("/add?type=music").get_data(as_text=True)
+    assert 'id="pressingBtn"' in page and "Data provided by Discogs" in page
+    # A pasted Discogs link is saved as the release number, shown as a link on the item page.
+    client.post("/add", data={"media_type": "music", "title": "Aja", "creator": "Steely Dan",
+                              "extra__discogs_id": "https://www.discogs.com/release/13521542-Steely-Dan-Aja",
+                              "extra__catalog_number": "B0029849-01"})
+    item = [it for it in Catalog(client.application.config["DB_PATH"]).list("music") if it["title"] == "Aja"][0]
+    assert item["extra"]["discogs_id"] == "13521542"
+    page = client.get(f"/item/{item['id']}").get_data(as_text=True)
+    assert "https://www.discogs.com/release/13521542" in page and "Catalog number" in page
+    assert "Change my pressing" in page and "Discogs release" not in page
+    metadata.set_keys({})
+    resp = client.get("/api/pressings?artist=Steely+Dan&title=Aja")
+    assert resp.status_code == 400 and resp.get_json()["settings"] == "/settings"
+    assert "Discogs, for your exact pressings" in client.get("/settings").get_data(as_text=True)
+
+
+# ---------------------------------------------------------------- phone access
+from encyclomedia import network  # noqa: E402
+
+
+@pytest.fixture
+def lan(tmp_path, monkeypatch):
+    db = tmp_path / "cat.db"
+    Catalog(db).add("book", "Dune")
+    app = create_app(db)
+    app.testing = True
+    monkeypatch.setattr(network, "LAN_PORT", 0)        # any free port
+    network._failures.clear()
+    here = app.test_client()                           # this computer
+    phone = app.test_client()                          # another device on the Wi-Fi
+    phone.environ_base.update({"encyclomedia.lan": True, "REMOTE_ADDR": "192.168.1.50"})
+    yield app, here, phone, db
+    app.extensions["lan"].stop()
+
+
+def test_secret_key_is_random_and_kept(tmp_path):
+    db = tmp_path / "cat.db"
+    first = create_app(db).config["SECRET_KEY"]
+    assert len(first) == 64 and first != "encyclomedia-local"
+    assert create_app(db).config["SECRET_KEY"] == first
+    assert create_app(tmp_path / "other.db").config["SECRET_KEY"] != first
+
+
+def test_phone_access_off_by_default(lan):
+    app, here, phone, db = lan
+    assert here.get("/").status_code == 200
+    assert phone.get("/").status_code == 403
+    assert "Phone access is turned off" in phone.get("/pin").get_data(as_text=True)
+    assert "Turn on phone access" in here.get("/settings").get_data(as_text=True)
+
+
+def test_phone_access_pin_flow(lan):
+    app, here, phone, db = lan
+    resp = here.post("/network", data={"action": "enable", "pin": "1234", "pin2": "1234"}, follow_redirects=True)
+    assert "too easy to guess" in resp.get_data(as_text=True)
+    resp = here.post("/network", data={"action": "enable", "pin": "4826", "pin2": "4827"}, follow_redirects=True)
+    assert "don't match" in html.unescape(resp.get_data(as_text=True))
+    resp = here.post("/network", data={"action": "enable", "pin": "4826", "pin2": "4826"}, follow_redirects=True)
+    page = resp.get_data(as_text=True)
+    assert "Phone access is on" in page and 'id="lanQr"' in page and app.extensions["lan"].running
+    settings = Catalog(db).settings()
+    assert settings["lan_enabled"] == "on" and "4826" not in settings["lan_pin_hash"]   # stored hashed
+    # The phone has to enter the PIN first.
+    resp = phone.get("/books?sort=newest")
+    assert resp.status_code == 302 and "/pin?next=/books?sort%3Dnewest" in resp.headers["Location"]
+    assert phone.get("/api/search?q=dune").status_code == 401
+    assert phone.post("/bulk", data={"ids": "1", "action": "delete"}).status_code == 401
+    assert "Wrong PIN. 4 more tries" in phone.post("/pin", data={"pin": "0000"}).get_data(as_text=True)
+    resp = phone.post("/pin", data={"pin": "4826", "next": "/books?sort=newest"})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/books?sort=newest")
+    page = phone.get("/books").get_data(as_text=True)
+    assert "Dune" in page and "Quit EncycloMedia" not in page       # no Quit from a phone
+    # Some things only work on the computer itself.
+    assert phone.post("/quit").status_code == 403
+    assert phone.post("/network", data={"action": "disable"}).status_code == 403
+    assert phone.post("/settings", data={"TMDB_API_KEY": "x"}).status_code == 403
+    assert phone.get("/settings").status_code == 200
+    # Signing every device out, or a new PIN, asks for the PIN again.
+    here.post("/network", data={"action": "signout"})
+    assert phone.get("/books").status_code == 302
+    phone.post("/pin", data={"pin": "4826"})
+    assert phone.get("/books").status_code == 200
+    here.post("/network", data={"action": "change_pin", "pin": "7391", "pin2": "7391"})
+    assert phone.get("/books").status_code == 302
+    here.post("/network", data={"action": "disable"})
+    assert not app.extensions["lan"].running and phone.get("/books").status_code == 403
+
+
+def test_phone_pin_lockout(lan):
+    app, here, phone, db = lan
+    here.post("/network", data={"action": "enable", "pin": "4826", "pin2": "4826"})
+    for _ in range(network.MAX_TRIES - 1):
+        phone.post("/pin", data={"pin": "9999"})
+    assert "Too many wrong PINs" in phone.post("/pin", data={"pin": "9999"}).get_data(as_text=True)
+    # Even the right PIN waits out the lockout.
+    assert "Too many wrong PINs" in phone.post("/pin", data={"pin": "4826"}).get_data(as_text=True)
+    assert phone.get("/books").status_code == 302
+
+
+def test_forms_from_other_sites_and_odd_hosts_are_refused(lan):
+    app, here, phone, db = lan
+    assert here.post("/backups/now", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert here.post("/backups/now", headers={"Origin": "http://localhost"}).status_code == 302
+    assert here.get("/", headers={"Host": "attacker.example.com"}).status_code == 400   # DNS rebinding
+    for host in ("127.0.0.1:8765", "192.168.1.23:8766", "bens-pc.local:8766", "BENS-PC:8766", "[::1]:8765"):
+        assert here.get("/", headers={"Host": host}).status_code == 200, host
+
+
+def test_real_network_server_asks_for_the_pin(lan):
+    from urllib.error import HTTPError
+    from urllib.request import HTTPRedirectHandler, build_opener
+    app, here, phone, db = lan
+    here.post("/network", data={"action": "enable", "pin": "4826", "pin2": "4826"})
+    port = app.extensions["lan"].port
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    with pytest.raises(HTTPError) as err:      # even from this computer, the network address needs the PIN
+        build_opener(NoRedirect).open(f"http://127.0.0.1:{port}/books", timeout=5)
+    assert err.value.code == 302 and "/pin" in err.value.headers["Location"]
+    here.post("/network", data={"action": "disable"})

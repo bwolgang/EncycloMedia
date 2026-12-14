@@ -80,6 +80,14 @@
   .tiny { font-size: 12px; margin: 8px 0 0; }
   .msg { font-size: 13px; margin-top: 10px; }
   @media (max-width: 780px) { .layout { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr; } }
+  /* On a phone, scanning and look-ups come first, then the form, then the cover. */
+  @media (max-width: 780px) {
+    .layout { display: flex; flex-direction: column; }
+    .layout > aside.side { display: contents; }
+    .layout .autofill { order: -1; }
+    .layout > form, .layout > .panel { order: 0; }
+    .layout aside.side > .panel:not(.autofill) { order: 1; }
+  }
 </style>
 {% endblock %}
 {% block content %}
@@ -252,7 +260,7 @@
   <p class="muted tiny" id="coverHint">JPG, PNG, WebP or GIF up to 20 MB. Phone photos are rotated and resized automatically.</p>
 </div>
 
-<div class="panel">
+<div class="panel autofill">
   {% set lt = item.media_type if item.media_type in MEDIA_TYPES else 'book' %}
   <b>Auto-fill {{ '' }}<span id="lookupWhat">{{ TYPE_TITLE[lt]|lower if lt == 'music' else ITEM_NOUN[lt] ~ 's' }}</span>
     from <span id="lookupSource">{{ lookup_sources[lt] }}</span></b>
@@ -265,6 +273,10 @@
   <button type="button" class="scan-btn" id="scanBtn" title="Scan an ISBN or product barcode with your camera">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M7.5 9v6M10 9v6M12.5 9v6M15 9v6M17 9v6"/></svg>
     Scan a barcode</button>
+  <button type="button" class="scan-btn" id="pressingBtn" {{ 'hidden' if lt != 'music' }}
+          title="List the pressings of this album on Discogs, to fill in your copy's label, catalog number, country and year">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/></svg>
+    Find my pressing on Discogs</button>
   <div class="msg muted" id="lookupMsg"></div>
   <ul class="cands" id="cands"></ul>
 </div>
@@ -297,6 +309,7 @@ let lastLookupType = null;   // the media type of the results on screen, if any
 
 function syncLookup() {
   const t = currentType();
+  document.getElementById('pressingBtn').hidden = t !== 'music';
   document.getElementById('lookupWhat').textContent = LOOKUP_WHAT[t];
   document.getElementById('lookupSource').textContent = LOOKUP_SOURCES[t];
   document.getElementById('lookupQ').placeholder = LOOKUP_BY[t][0];
@@ -544,6 +557,74 @@ function fill(c) {
   if (c.extra && c.extra.cover_url && !coverFile.files.length) setCoverUrl(c.extra.cover_url);
   document.getElementById('lookupMsg').textContent = `Filled from ${c.source}. Review, then save.`;
 }
+
+// ---- pressings (Discogs) ---------------------------------------------------------
+// Fills in only what describes your copy: an album's title, artist, genres and original year
+// stay as they are (they're filled only when still blank).
+const PRESSING_FIELDS = ['label', 'catalog_number', 'country', 'edition_year', 'barcode', 'discogs_id', 'discs'];
+const musicField = k => form.querySelector(`fieldset[data-type="music"] [name="extra__${k}"]`);
+async function findPressing() {
+  const msg = document.getElementById('lookupMsg'), list = document.getElementById('cands');
+  if (lookupBusy) return;
+  lookupBusy = true;
+  const btn = document.getElementById('pressingBtn'); btn.disabled = true;
+  list.innerHTML = ''; msg.textContent = 'Searching Discogs…';
+  lastLookupType = 'music';
+  const params = new URLSearchParams({artist: form.elements['creator'].value, title: form.elements['title'].value,
+    barcode: musicField('barcode')?.value || '', catno: musicField('catalog_number')?.value || '',
+    discogs_id: musicField('discogs_id')?.value || ''});
+  try {
+    const res = await fetch(`{{ url_for('api.api_pressings') }}?${params}`);
+    const data = await res.json();
+    if (data.error) {
+      msg.textContent = data.error + ' ';
+      if (data.settings) { const a = document.createElement('a'); a.href = data.settings; a.textContent = 'Add it in Settings'; msg.appendChild(a); }
+      return;
+    }
+    msg.textContent = data.results.length
+      ? `${data.results.length} pressing${data.results.length === 1 ? '' : 's'} on Discogs${data.exact ? ' with that code' : ', oldest first'}. ` +
+        'Pick yours to fill in its label, catalog number, country and year. Data provided by Discogs.'
+      : 'No pressings found on Discogs. Check the album and artist names, or add the barcode or catalog number.';
+    data.results.forEach(c => {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button';
+      const img = c.extra.cover_url ? document.createElement('img') : document.createElement('div');
+      if (c.extra.cover_url) { img.src = c.extra.cover_url; img.onerror = () => img.removeAttribute('src'); } else img.className = 'ph';
+      const text = document.createElement('div');
+      text.textContent = [c.extra.edition_year, c.extra.country, c.format].filter(Boolean).join(' · ') || c.title;
+      const sub = document.createElement('small');
+      sub.textContent = c.kind || [c.extra.label, c.extra.catalog_number, c.extra.edition].filter(Boolean).join(' · ');
+      text.appendChild(sub);
+      b.append(img, text);
+      b.addEventListener('click', () => choosePressing(c));
+      li.appendChild(b); list.appendChild(li);
+    });
+  } catch (e) { msg.textContent = 'Discogs lookup failed: ' + e; }
+  finally { lookupBusy = false; btn.disabled = false; }
+}
+async function choosePressing(c) {
+  const msg = document.getElementById('lookupMsg');
+  let full = c;
+  if (c.details) {
+    msg.textContent = 'Getting that pressing\'s details from Discogs…';
+    try {
+      const data = await (await fetch(`{{ url_for('api.api_lookup_details') }}?type=music&id=${encodeURIComponent(c.details.id)}`)).json();
+      if (data.result) full = data.result; else if (data.error) msg.textContent = data.error;
+    } catch (e) { /* the list's details are still useful */ }
+  }
+  setType('music');
+  const blank = el => el && !el.value.trim();
+  for (const k of ['title', 'creator', 'year']) if (blank(form.elements[k]) && full[k]) form.elements[k].value = full[k];
+  if (full.format) form.elements['format'].value = full.format;
+  if (full.genre && !genres.length) addGenres(full.genre);
+  for (const k of PRESSING_FIELDS) { const el = musicField(k); if (el && full.extra[k] != null && full.extra[k] !== '') el.value = full.extra[k]; }
+  for (const k of ['tracklist', 'performers']) { const el = musicField(k); if (blank(el) && full.extra[k]) el.value = full.extra[k]; }
+  if (full.extra.edition) form.elements['extra__edition'].value = full.extra.edition;
+  if (full.extra.cover_url && !coverUrl.value && !coverFile.files.length) setCoverUrl(full.extra.cover_url);
+  msg.textContent = 'Filled in your pressing from Discogs. Review, then save. Data provided by Discogs.';
+}
+document.getElementById('pressingBtn').addEventListener('click', findPressing);
+{% if request.args.get('pressing') %}addEventListener('load', findPressing);{% endif %}
 
 // ---- cover image ------------------------------------------------------------
 const coverFile = document.getElementById('coverFile'), coverUrl = document.getElementById('coverUrl');

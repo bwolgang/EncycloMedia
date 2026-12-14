@@ -23,12 +23,69 @@
   .credits { font-size: 14px; line-height: 1.6; max-width: 700px; }
   .credits ul { margin: 6px 0 10px; padding-left: 20px; }
   .credits .notice { font-size: 13px; color: var(--muted); }
+  .tiny { font-size: 13px; }
+  .phone-on { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; }
+  .phone-on > div:first-child { flex: 1 1 320px; }
+  .state-line { margin: 0 0 4px; font-size: 14px; }
+  .state-line .state { color: var(--ok); font-weight: 600; margin-right: 6px; }
+  .lan-url { font-size: 22px; font-weight: 600; margin: 0 0 8px; word-break: break-all; }
+  .qr { background: #fff; padding: 8px; border-radius: 10px; border: 1px solid var(--line); line-height: 0; }
+  .qr svg { width: 168px; height: 168px; display: block; }
+  .phone-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  .phone-actions form { margin: 0; }
+  .inline-pin { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .inline-pin input { width: 140px; }
 </style>
 {% endblock %}
 {% block content %}
 <h1>Settings</h1>
 <p class="intro muted">Auto-fill looks up details online when you add an item. Every media type works without setting
   anything up. Keys for TMDB and IGDB are optional extras.</p>
+
+<section class="panel" id="phone">
+  <h2>Phone access</h2>
+  <p>Use EncycloMedia from your phone or tablet on the same Wi-Fi, for example to check whether you already own
+    something while you're at the shelf. This computer has to be on with EncycloMedia open.</p>
+  {% if remote %}
+    <p><b>You're on another device.</b> Phone access can only be changed on the computer running EncycloMedia.</p>
+  {% elif lan.enabled and lan.running %}
+    <div class="phone-on">
+      <div>
+        <p class="state-line"><span class="state">● On</span> Open this address on your phone:</p>
+        {% if lan.url %}<p class="lan-url"><a href="{{ lan.url }}">{{ lan.url }}</a></p>
+        {% else %}<p class="muted">This computer doesn't seem to be connected to a network right now.</p>{% endif %}
+        <p class="tiny muted">Or point your phone's camera at the code. The first time, the phone asks for the PIN.
+          {% if lan.port != 8766 %}(Port 8766 was busy, so it's using {{ lan.port }} this time.){% endif %}</p>
+        <p class="tiny muted">If your phone can't connect, check that it's on the same Wi-Fi, and that your computer's
+          firewall lets EncycloMedia accept connections on private networks (Windows asks the first time).</p>
+      </div>
+      {% if lan.url %}<div class="qr" id="lanQr" data-url="{{ lan.url }}" aria-label="QR code for {{ lan.url }}" role="img"></div>{% endif %}
+    </div>
+    <div class="phone-actions">
+      <form method="post" action="{{ url_for('network.network_settings') }}" class="inline-pin" autocomplete="off">
+        <input type="hidden" name="action" value="change_pin">
+        <input type="password" name="pin" placeholder="New PIN" inputmode="numeric" minlength="{{ min_pin }}" required>
+        <input type="password" name="pin2" placeholder="Again" inputmode="numeric" minlength="{{ min_pin }}" required>
+        <button type="submit">Change PIN</button>
+      </form>
+      <form method="post" action="{{ url_for('network.network_settings') }}"><input type="hidden" name="action" value="signout">
+        <button type="submit" title="Every phone and tablet will need the PIN again">Sign out all devices</button></form>
+      <form method="post" action="{{ url_for('network.network_settings') }}"><input type="hidden" name="action" value="disable">
+        <button type="submit" class="danger">Turn off phone access</button></form>
+    </div>
+  {% else %}
+    {% if lan.enabled %}<p class="muted"><b>Phone access is on but couldn't start.</b> Turn it on again below.</p>{% endif %}
+    <form method="post" action="{{ url_for('network.network_settings') }}" class="inline-pin" autocomplete="off">
+      <input type="hidden" name="action" value="enable">
+      <input type="password" name="pin" placeholder="Choose a PIN" inputmode="numeric" minlength="{{ min_pin }}" required>
+      <input type="password" name="pin2" placeholder="PIN again" inputmode="numeric" minlength="{{ min_pin }}" required>
+      <button type="submit" class="primary">Turn on phone access</button>
+    </form>
+    <p class="tiny muted">At least {{ min_pin }} characters. Anyone on your Wi-Fi who knows the PIN can see and change
+      your catalog, so choose one that isn't easy to guess. Some things (quitting, these settings, lookup keys,
+      restoring backups) only work on this computer.</p>
+  {% endif %}
+</section>
 
 <section class="panel">
   <h2>Backups</h2>
@@ -68,6 +125,18 @@
       {% if saved.TMDB_API_KEY %}<label class="clear"><input type="checkbox" name="clear_TMDB_API_KEY" value="1"> Remove this key (go back to Wikipedia)</label>{% endif %}
     </div>
     <div class="key">
+      <h3>Discogs, for your exact pressings
+        {% if saved.DISCOGS_TOKEN %}<span class="state">✓ Token saved</span>
+        {% elif from_env.DISCOGS_TOKEN %}<span class="state">✓ Set by environment variable</span>
+        {% else %}<span class="state off">Not set</span>{% endif %}</h3>
+      <p>Lets you pick the exact pressing of an album you own (label, catalog number, country, year, "Reissue,
+        180 Gram"…) with <b>Find my pressing</b>, and makes scanned record barcodes find that pressing. Sign in at
+        discogs.com (a free account), go to Settings → Developers, and click <b>Generate new token</b>.</p>
+      <label>Personal access token
+        <input type="password" name="DISCOGS_TOKEN" placeholder="{{ 'Saved; leave blank to keep it' if saved.DISCOGS_TOKEN else 'Paste your token' }}"></label>
+      {% if saved.DISCOGS_TOKEN %}<label class="clear"><input type="checkbox" name="clear_DISCOGS_TOKEN" value="1"> Remove this token</label>{% endif %}
+    </div>
+    <div class="key">
       <h3>IGDB, for games
         {% if saved.IGDB_CLIENT_ID and saved.IGDB_CLIENT_SECRET %}<span class="state">✓ Keys saved</span>
         {% elif from_env.IGDB_CLIENT_ID %}<span class="state">✓ Set by environment variables</span>
@@ -97,7 +166,22 @@
     <li><b>Wikidata</b> and <b>Wikipedia</b> (movies and games). Wikidata's facts are CC0, and summaries copied into
       an item's notes are marked "Summary from Wikipedia" (CC BY-SA).</li>
     <li><b>TMDB</b> (movies) and <b>IGDB</b> (games), when you've added keys above</li>
+    <li><b>Discogs</b> (record pressings), when you've added a token above. Data provided by
+      <a href="https://www.discogs.com/" target="_blank" rel="noopener">Discogs</a>.</li>
+    <li><b>UPCitemdb</b> (product names for scanned movie, game and album barcodes)</li>
   </ul>
   <p class="notice">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
 </section>
+{% if lan.url and not remote %}
+<script src="{{ url_for('static', filename='vendor/qrcode-generator-2.0.4.js') }}"></script>
+<script>
+  (() => {
+    const box = document.getElementById('lanQr');
+    const qr = qrcode(0, 'M');
+    qr.addData(box.dataset.url);
+    qr.make();
+    box.innerHTML = qr.createSvgTag({cellSize: 4, margin: 0, scalable: true});   // made from our own address only
+  })();
+</script>
+{% endif %}
 {% endblock %}

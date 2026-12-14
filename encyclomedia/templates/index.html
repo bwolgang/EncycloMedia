@@ -71,6 +71,24 @@
     .card { grid-template-columns: 44px 1fr; } .cover { width: 44px; height: 60px; } .score { display: none; }
     .page-head h1 { font-size: 26px; }
   }
+  /* Select mode (bulk edits) */
+  .pick { display: none; position: absolute; left: 6px; top: 6px; z-index: 2; background: var(--panel);
+          border: 1px solid var(--line); border-radius: 6px; padding: 4px; line-height: 0; cursor: pointer; }
+  .pick input { width: 18px; height: 18px; margin: 0; cursor: pointer; }
+  body.selecting .pick { display: block; }
+  body.selecting .card { cursor: pointer; }
+  body.selecting .card h3 a::after { display: none; }   /* clicking a card ticks it instead of opening it */
+  .card.picked { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--chip); }
+  .select-btn { padding: 4px 12px; font-size: 13px; }
+  body.selecting .select-btn { display: none; }
+  .bulkbar { position: sticky; bottom: 12px; z-index: 5; margin: 14px 0 0; display: flex; gap: 8px; align-items: center;
+             flex-wrap: wrap; padding: 10px 12px; background: var(--panel); border: 1px solid var(--accent);
+             border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+  .bulkbar .count { font-size: 14px; margin-right: 4px; }
+  .bulkbar select, .bulkbar input[name=value] { width: auto; min-width: 170px; flex: 1 1 170px; padding: 6px 8px; }
+  .bulkbar button { padding: 6px 12px; font-size: 13px; }
+  .bulkbar .grow { flex: 1 1 0; }
+  .bulkbar button.danger-go { background: var(--err); border-color: var(--err); color: #fff; }
 </style>
 {% endblock %}
 {% block content %}
@@ -173,6 +191,7 @@
     {% else %}Showing all {{ items|length }}{% endif %}
     {%- if has_copies and not separate %} · {{ copy_total }} copies in all{% endif %}
   </span>
+  <button type="button" class="select-btn" id="selectBtn" title="Choose several items to change at once">Select</button>
   {% if has_copies %}
     <a class="copies-toggle" href="{{ copies_toggle_url }}"
        title="{{ 'Show copies of the same album, film, game or book on one card' if separate else 'Give every copy its own card' }}">
@@ -215,6 +234,9 @@
 <ul class="results">
 {% for it in items %}
   <li class="card">
+    <label class="pick" title="Select"><input type="checkbox" name="ids" form="bulkForm"
+      value="{{ (it.copies|map(attribute='id')|join(',')) if it.copies else it.id }}"
+      aria-label="Select {{ it.title }}{{ ' (all ' ~ it.copies|length ~ ' copies)' if it.copies }}"></label>
     {% if it.extra.cover_url %}<img class="cover" src="{{ it.extra.cover_url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">
     {% else %}<div class="cover"></div>{% endif %}
     <div>
@@ -271,6 +293,80 @@
   </li>
 {% endfor %}
 </ul>
+
+{% if items %}
+<form id="bulkForm" class="bulkbar" method="post" action="{{ url_for('bulk.bulk_edit') }}" hidden>
+  <input type="hidden" name="next" value="{{ request.full_path }}">
+  <span class="count"><b id="bulkCount">0</b> selected</span>
+  <button type="button" id="bulkAll">Select all</button>
+  <button type="button" id="bulkNone">Clear</button>
+  <select name="action" id="bulkAction" aria-label="Change">
+    <option value="">Choose a change…</option>
+    {% for key, name in bulk_actions.items() %}<option value="{{ key }}">{{ name }}</option>{% endfor %}
+  </select>
+  <input name="value" id="bulkValue" list="bulkList" autocomplete="off" hidden aria-label="New value">
+  <datalist id="bulkList"></datalist>
+  <button type="submit" class="primary" id="bulkApply" disabled>Apply</button>
+  <span class="grow"></span>
+  <button type="button" id="bulkDone">Done</button>
+</form>
+<script>
+(() => {
+  const form = document.getElementById('bulkForm'), action = document.getElementById('bulkAction');
+  const value = document.getElementById('bulkValue'), list = document.getElementById('bulkList');
+  const apply = document.getElementById('bulkApply'), count = document.getElementById('bulkCount');
+  const boxes = [...document.querySelectorAll('.pick input')];
+  const LISTS = {{ bulk_lists|tojson }};
+  const HINTS = {location: 'New location (blank clears it)', origin: 'Where they came from (blank clears it)',
+    format: 'Format, e.g. Vinyl (blank clears it)', condition: 'Condition notes (blank clears them)',
+    add_genres: 'Genres to add, e.g. Jazz, Fusion', remove_genre: 'Genre to remove', add_tags: 'Tags to add',
+    remove_tag: 'Tag to remove', collect: 'Collection (a new name starts one)'};
+  const picked = () => boxes.filter(b => b.checked);
+  const items = () => picked().reduce((n, b) => n + b.value.split(',').length, 0);
+  function refresh() {
+    boxes.forEach(b => b.closest('.card').classList.toggle('picked', b.checked));
+    const n = items();
+    count.textContent = n;
+    const a = action.value;
+    value.hidden = !a || a === 'delete';
+    value.placeholder = HINTS[a] || '';
+    apply.disabled = !n || !a;
+    apply.textContent = a === 'delete' ? `Delete ${n}` : 'Apply';
+    apply.classList.toggle('danger-go', a === 'delete');
+  }
+  function setMode(on) {
+    document.body.classList.toggle('selecting', on);
+    form.hidden = !on;
+    try { on ? sessionStorage.setItem('selecting', location.pathname) : sessionStorage.removeItem('selecting'); } catch (e) {}
+    if (!on) boxes.forEach(b => { b.checked = false; });
+    refresh();
+  }
+  document.getElementById('selectBtn')?.addEventListener('click', () => setMode(true));
+  document.getElementById('bulkDone').addEventListener('click', () => setMode(false));
+  document.getElementById('bulkAll').addEventListener('click', () => { boxes.forEach(b => { b.checked = true; }); refresh(); });
+  document.getElementById('bulkNone').addEventListener('click', () => { boxes.forEach(b => { b.checked = false; }); refresh(); });
+  boxes.forEach(b => b.addEventListener('change', refresh));
+  // In Select mode, clicking anywhere on a card (but a link) ticks it.
+  document.querySelectorAll('.results .card').forEach(card => card.addEventListener('click', e => {
+    if (!document.body.classList.contains('selecting') || e.target.closest('a, .pick')) return;
+    const box = card.querySelector('.pick input'); box.checked = !box.checked; refresh();
+  }));
+  action.addEventListener('change', () => {
+    list.replaceChildren(...(LISTS[action.value] || []).map(v => { const o = document.createElement('option'); o.value = v; return o; }));
+    value.value = '';
+    refresh();
+    if (!value.hidden) value.focus();
+  });
+  form.addEventListener('submit', e => {
+    const n = items();
+    if (action.value === 'delete' && !confirm(`Delete ${n} item${n === 1 ? '' : 's'} from your catalog?\n\n` +
+        'A backup is made first, so you can get them back from ☰ → Backups.')) e.preventDefault();
+  });
+  // Stay in Select mode after applying a change, so you can carry on.
+  try { if (sessionStorage.getItem('selecting') === location.pathname) setMode(true); } catch (e) {}
+})();
+</script>
+{% endif %}
 
 {% if not t %}
 <form class="import" method="post" action="{{ url_for('data.import_csv') }}" enctype="multipart/form-data">

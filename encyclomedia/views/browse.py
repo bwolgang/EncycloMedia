@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, flash, make_response, redirect, render_template, request, url_for
 
 from .. import autofill
-from ..catalog import genre_key, surname_first
+from ..catalog import Catalog, genre_key, surname_first
 from .common import SLUG_TYPE, TYPE_SLUG, browse_url, catalog, sort_options
 
 bp = Blueprint("browse", __name__)
@@ -78,11 +78,23 @@ def browse(media_type):
                            books_needing_details=needing,
                            location=location, origin=origin, sort=sort, sorts=sorts,
                            genre_options=genre_options, mode="hybrid" if semantic else "keyword",
-                           counts=cat.counts(), suggestions=suggestions, sets=cat.set_summaries())
+                           counts=cat.counts(), suggestions=suggestions, sets=cat.set_summaries(),
+                           bulk_actions=Catalog.BULK_ACTIONS, bulk_lists=bulk_lists(cat, media_type))
     response = make_response(page)
     if choice in ("separate", "together"):
         response.set_cookie("copies", choice, max_age=60 * 60 * 24 * 365 * 5, samesite="Lax")
     return response
+
+
+def bulk_lists(cat, media_type) -> dict:
+    """Suggestions for the value box of each bulk action, from what's already in the catalog."""
+    genres = [g["name"] for g in cat.genres(media_type)]
+    return {"location": [v["name"] for v in cat.copy_values("location")],
+            "origin": [v["name"] for v in cat.copy_values("origin")],
+            "format": cat.used_values("format", media_type),
+            "add_genres": genres, "remove_genre": genres,
+            "add_tags": cat.used_values("tags"), "remove_tag": cat.used_values("tags", media_type),
+            "collect": [c["name"] for c in cat.collections()]}
 
 
 def fold_parts(cat, items):

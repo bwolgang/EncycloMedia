@@ -12,7 +12,7 @@ from datetime import datetime
 
 from flask import Flask, flash, g, redirect, request, url_for
 
-from . import __version__, backup, covers, metadata
+from . import __version__, backup, covers, metadata, network
 from .catalog import (
     COPY_FIELDS,
     CREATOR_LABEL,
@@ -46,8 +46,7 @@ from .views.common import (
 
 def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     app = Flask(__name__)
-    app.config.update(DB_PATH=str(db_path), SECRET_KEY="encyclomedia-local",
-                      MAX_CONTENT_LENGTH=covers.MAX_UPLOAD_BYTES + 1024 * 1024)
+    app.config.update(DB_PATH=str(db_path), MAX_CONTENT_LENGTH=covers.MAX_UPLOAD_BYTES + 1024 * 1024)
     app.extensions["embedder"] = embedder
     app.jinja_env.globals.update(
         copy_label=copy_label, part_type_guess=part_type_guess, TITLE_FIELDS=TITLE_FIELDS,
@@ -65,12 +64,19 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     startup.prune_covers()
     settings = startup.settings()
     metadata.set_keys(settings)
+    if not settings.get("secret_key"):   # signs the cookie that remembers a phone has entered the PIN
+        startup.set_setting("secret_key", network.new_secret())
+        settings = startup.settings()
     startup.conn.close()
+    network.install(app, settings["secret_key"])
+    app.before_request(lambda: network.check_request(lambda: catalog().settings()))
     backup.auto_backup(app.config["DB_PATH"], settings)
 
     @app.context_processor
     def app_info():
-        return {"app_version": __version__, "can_quit": bool(app.config.get("SHUTDOWN")),
+        remote = network.is_remote()
+        return {"app_version": __version__, "can_quit": bool(app.config.get("SHUTDOWN")) and not remote,
+                "remote": remote,
                 # Where auto-fill searches for each media type (changes when keys are added in Settings).
                 "lookup_sources": {t: metadata.source_for(t) for t in MEDIA_TYPES},
                 # The double-click app (PyInstaller sets sys.frozen): hide tips meant for developers.
