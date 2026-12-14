@@ -28,7 +28,7 @@ from datetime import date
 from pathlib import Path
 
 from . import covers, genre_tree
-from .duplicates import DuplicateIndex
+from .duplicates import DuplicateIndex, text_key
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
 SCHEMA_VERSION = 5
@@ -1365,6 +1365,53 @@ class Catalog:
         rows = self.conn.execute("SELECT c.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id "
                                  "WHERE ci.item_id = ?", (item_id,))
         return sorted((self._collection_dict(r) for r in rows), key=lambda c: sort_name(c["name"]))
+
+    # ------------------------------------------------------------------ copies of the same work
+    @staticmethod
+    def group_copies(items) -> list[list[dict]]:
+        """Group items that are copies of the same album, film, game or book (Aja on CD and
+        on vinyl), keeping the list's order: each group sits where its first item was.
+
+        Copies share media type, title and creator (ignoring case, punctuation and a leading
+        "The"), and their years agree. A copy with no year joins the others only when they
+        all have the same year, so two different live albums both called "Live" stay apart."""
+        buckets: dict[tuple, list] = {}
+        for it in items:
+            key = (it["media_type"], text_key(it.get("title")), name_key(it.get("creator")))
+            buckets.setdefault(key, []).append(it)
+        group_of: dict[int, int] = {}          # id(item) -> group number
+        groups: list[list[dict]] = []
+        for members in buckets.values():
+            years = {it.get("year") for it in members if it.get("year")}
+            by_year: dict = {}
+            for it in members:
+                year = it.get("year") or (next(iter(years)) if len(years) == 1 else None)
+                by_year.setdefault(year, []).append(it)
+            for same in by_year.values():
+                for it in same:
+                    group_of[id(it)] = len(groups)
+                groups.append(same)
+        out, placed = [], set()
+        for it in items:
+            g = group_of[id(it)]
+            if g not in placed:
+                placed.add(g)
+                out.append(groups[g])
+        return out
+
+    def copies_of(self, item_id) -> list[dict]:
+        """Every copy of the same work as this item, itself included, in the order they were
+        added. A part of a set isn't a copy of its own (it's inside the set)."""
+        item = self.get(item_id)
+        if item is None or self.set_of(item_id):
+            return [item] if item else []
+        candidates = [it for it in self.list(item["media_type"], include_parts=False)
+                      if text_key(it["title"]) == text_key(item["title"])
+                      and name_key(it.get("creator")) == name_key(item.get("creator"))]
+        for group in self.group_copies(candidates):
+            if any(it["id"] == item_id for it in group):
+                return sorted(group, key=lambda it: it["id"])
+        return [item]
 
     # ------------------------------------------------------------------ settings
     def settings(self) -> dict[str, str]:

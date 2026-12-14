@@ -11,8 +11,8 @@ import sys
 from datetime import date
 from urllib.parse import quote_plus
 
-from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template, request,
-                   send_file, url_for)
+from flask import (Flask, Response, abort, flash, g, jsonify, make_response, redirect, render_template,
+                   request, send_file, url_for)
 
 from . import __version__, autofill, covers, metadata
 from .catalog import PART_KINDS, TITLE_FIELDS, COPY_FIELDS, COPY_LABELS, CORE_FIELDS, CREATOR_LABEL, CREDIT_FIELDS, CREDIT_LABELS, split_names, name_key, surname_first, YEAR_LABEL, DB_DEFAULT, EXTRA_FIELDS, MEDIA_TYPES, Catalog, genre_key, split_genres
@@ -131,6 +131,13 @@ def sort_options(media_type) -> list[tuple[str, str]]:
     return opts if media_type else [("type", "Media type"), *opts]
 
 
+def copy_label(item: dict, n: int = 0) -> str:
+    """What tells one copy from another: 'Vinyl', 'CD · Deluxe edition', or 'Copy 2'."""
+    extra = item.get("extra") or {}
+    bits = [item.get("format"), extra.get("platform"), extra.get("edition")]
+    return " · ".join(str(b) for b in bits if b) or (f"Copy {n}" if n else "Copy")
+
+
 def item_summary(item: dict) -> str:
     """'The Beatles · 1969 · vinyl · Record shelf': enough to tell copies apart."""
     extra = item.get("extra") or {}
@@ -179,7 +186,7 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     app = Flask(__name__)
     app.config.update(DB_PATH=str(db_path), SECRET_KEY="encyclomedia-local",
                       MAX_CONTENT_LENGTH=covers.MAX_UPLOAD_BYTES + 1024 * 1024)
-    app.jinja_env.globals.update(part_type_guess=part_type_guess, TITLE_FIELDS=TITLE_FIELDS, CREDIT_PHRASE=CREDIT_PHRASE, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url, nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url,
+    app.jinja_env.globals.update(copy_label=copy_label, part_type_guess=part_type_guess, TITLE_FIELDS=TITLE_FIELDS, CREDIT_PHRASE=CREDIT_PHRASE, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url, nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url,
                                  genre_key=genre_key,
                                  TYPE_SLUG=TYPE_SLUG, TYPE_TITLE=TYPE_TITLE, ITEM_NOUN=ITEM_NOUN,
                                  MEDIA_TYPES=MEDIA_TYPES, EXTRA_FIELDS=EXTRA_FIELDS, COPY_FIELDS=COPY_FIELDS,
@@ -334,16 +341,41 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         else:
             items = cat.list(media_type, sort=sort, include_parts=False)
         items = fold_parts(cat, items)
+        # Copies of the same album (Aja on CD and on vinyl) share one card, unless you've
+        # chosen to list them separately. The choice is remembered in a cookie.
+        choice = request.args.get("copies")
+        separate = (choice or request.cookies.get("copies", "together")) == "separate"
+        groups = cat.group_copies(items)
+        has_copies = any(len(grp) > 1 for grp in groups)
+        if not separate:
+            items = []
+            for grp in groups:
+                card = grp[0]
+                if len(grp) > 1:
+                    card = {**card, "copies": grp}
+                    if not card["extra"].get("cover_url"):   # show a cover if any copy has one
+                        cover = next((c["extra"]["cover_url"] for c in grp if c["extra"].get("cover_url")), None)
+                        card["extra"] = {**card["extra"], **({"cover_url": cover} if cover else {})}
+                items.append(card)
+        args = request.args.to_dict(flat=False)
+        args["copies"] = ["together" if separate else "separate"]
+        toggle_url = url_for(request.endpoint, **(request.view_args or {}), **args)
         loans = cat.current_loans_by_item()
         genre_options = cat.genres(media_type)
         needing = len(autofill.books_needing_details(cat)) if media_type == "book" else 0
-        return render_template("index.html", items=items, q=q, media_type=media_type, loans=loans,
+        page = render_template("index.html", items=items, q=q, media_type=media_type, loans=loans,
+                               separate=separate, has_copies=has_copies, copies_toggle_url=toggle_url,
+                               copy_total=sum(len(grp) for grp in groups),
                                genres=genres, genre_match=genre_match,
                                selected_keys={genre_key(g) for g in genres},
                                books_needing_details=needing,
                                location=location, origin=origin, sort=sort, sorts=sorts,
                                genre_options=genre_options, mode="hybrid" if semantic else "keyword",
                                counts=cat.counts(), suggestions=suggestions, sets=cat.set_summaries())
+        response = make_response(page)
+        if choice in ("separate", "together"):
+            response.set_cookie("copies", choice, max_age=60 * 60 * 24 * 365 * 5, samesite="Lax")
+        return response
 
     def fold_parts(cat, items):
         """Entries that are parts of a set are shown inside the set's card: each one found
@@ -501,11 +533,14 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
             sets = set(cat.set_summaries())
             linkable = [i for i in cat.list(sort="title") if i["id"] != item_id and i["id"] not in owner
                         and i["id"] not in sets]
+        copies = cat.copies_of(item_id) if not holder else [current]
+        copy_loans = {c["id"]: cat.current_loan(c["id"]) for c in copies} if len(copies) > 1 else {}
         return render_template("detail.html", item=current, details=detail_rows(current),
+                               copies=copies, copy_loans=copy_loans,
                                copy_details=copy_rows(holder["set"] if holder else current),
                                credits=credit_rows(current), holder=holder, parts=parts,
                                part_kinds=PART_KINDS, linkable=linkable,
-                               links=external_links(current), related=cat.similar(item_id),
+                               links=external_links(current), related=[r for r in cat.similar(item_id, limit=12) if r["id"] not in {c["id"] for c in copies}][:6],
                                loan=cat.current_loan(holder["set"]["id"] if holder else item_id),
                                loan_history=cat.loan_history(item_id),
                                borrowers=cat.borrowers(), today=date.today().isoformat(),

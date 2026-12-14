@@ -2649,3 +2649,69 @@ def test_web_lookup_details(tmp_path, monkeypatch, quick_musicbrainz):
     data = client.get("/api/lookup/details?type=music&id=rg-aja").get_json()
     assert data["result"]["extra"]["tracklist"].startswith("Black Cow")
     assert client.get("/api/lookup/details?type=book&id=x").status_code == 502
+
+
+# ---------------------------------------------------------------- copies of the same work
+@pytest.fixture
+def copies(tmp_path):
+    c = Catalog(tmp_path / "copies.db")
+    cd = c.add("music", "Aja", creator="Steely Dan", year=1977, format="CD", extra={"location": "Shelf A"})
+    vinyl = c.add("music", "Aja", creator="Steely Dan", year=1977, format="Vinyl",
+                  extra={"edition": "2019 remaster", "location": "Crate 2"})
+    c.add("music", "Gaucho", creator="Steely Dan", year=1980, format="CD")
+    c.add("music", "Live", creator="Band", year=1990)
+    c.add("music", "Live", creator="Band", year=2001)
+    return c, cd, vinyl
+
+
+def test_group_copies_matches_title_creator_and_year(copies):
+    c, cd, vinyl = copies
+    groups = c.group_copies(c.list("music", sort="title"))
+    assert [[it["id"] for it in g] for g in groups if len(g) > 1] == [[cd, vinyl]]
+    assert [it["format"] for it in c.copies_of(vinyl)] == ["CD", "Vinyl"]
+    # Same title and artist but different years: different albums, not copies.
+    live = [it["id"] for it in c.list("music") if it["title"] == "Live"]
+    assert c.copies_of(live[0]) == [c.get(live[0])]
+    # A copy without a year (punctuation/case ignored) joins when the others agree.
+    tape = c.add("music", "AJA", creator="steely dan", format="Cassette")
+    assert len(c.copies_of(tape)) == 3
+
+
+def test_browse_groups_copies_and_toggle_is_remembered(copies):
+    c, cd, vinyl = copies
+    app = create_app(c.db_path)
+    app.testing = True
+    web = app.test_client()
+    c.lend(vinyl, "Chris")
+    page = web.get("/music").get_data(as_text=True)
+    assert page.count('class="card') - page.count('class="cards') == 4      # Aja shown once
+    assert "2 copies" in page and ">CD</a>" in page and "Vinyl · 2019 remaster" in page
+    assert "on loan to Chris" in page and "Location: Shelf A" in page
+    assert "List copies separately" in page
+    page = web.get("/music?copies=separate")
+    assert "copies=separate" in page.headers.get("Set-Cookie", "")
+    text = page.get_data(as_text=True)
+    assert "2 copies" not in text and "Group copies together" in text
+    assert "2 copies" not in web.get("/music").get_data(as_text=True)    # cookie remembered
+    assert "2 copies" in web.get("/music?copies=together").get_data(as_text=True)
+
+
+def test_detail_lists_your_copies(copies):
+    c, cd, vinyl = copies
+    app = create_app(c.db_path)
+    app.testing = True
+    web = app.test_client()
+    page = web.get(f"/item/{cd}").get_data(as_text=True)
+    assert "Your copies" in page and f'href="/item/{vinyl}"' in page and "this copy" in page
+    assert "Crate 2" in page and f"/add?copy={cd}" in page
+    gaucho = next(it["id"] for it in c.list("music") if it["title"] == "Gaucho")
+    assert "Your copies" not in web.get(f"/item/{gaucho}").get_data(as_text=True)
+
+
+def test_other_copies_are_not_more_like_this(copies):
+    c, cd, vinyl = copies
+    app = create_app(c.db_path)
+    app.testing = True
+    page = app.test_client().get(f"/item/{cd}").get_data(as_text=True)
+    related = page.split("More like this", 1)[1]
+    assert f'href="/item/{vinyl}"' not in related and "Gaucho" in related

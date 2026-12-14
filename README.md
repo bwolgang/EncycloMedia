@@ -31,14 +31,24 @@ they leave your PyCharm environment alone.
 
 **Or let GitHub build them all.** `.github/workflows/build.yml` runs the tests and builds the Windows, Mac
 (Apple Silicon and Intel) and Linux apps on GitHub's computers on every push to `main`. The zips appear under **Actions → Build apps →
-(the run) → Artifacts**. To publish a version as a download link to send people:
+(the run) → Artifacts**.
 
-```bash
-git tag v2.1.0
-git push origin v2.1.0
-```
+**Releasing a new version** gives people a download link (`https://github.com/bwolgang/EncycloMedia/releases/latest`
+always points to the newest):
 
-That creates a **GitHub Release** with all four zips attached.
+1. Set the new version number in `encyclomedia/__init__.py`, e.g. `__version__ = "2.4.0"`. It's shown at the
+   bottom of every page and in the zip names.
+2. Commit and push.
+3. Tag that commit with the same number, with a `v` in front, and push the tag:
+
+   ```bash
+   git tag vX.Y.Z            # e.g. git tag v2.4.0
+   git push origin vX.Y.Z
+   ```
+
+GitHub then builds the apps and creates a **GitHub Release** with all four zips attached (about 10 minutes).
+Use a new number for every release rather than moving an old tag. For a small fix, raise the last number
+(2.3.1 → 2.3.2); for new features, the middle one (2.3.2 → 2.4.0).
 
 **Notes:**
 - The app includes keyword search but not semantic search. Semantic search needs PyTorch, which would make the
@@ -204,6 +214,22 @@ EncycloMedia notices when you're adding something you already have.
   row of the same file, are skipped and listed afterwards, so importing the same file twice adds nothing.
   Untick it to import everything. Command line: `import --allow-duplicates`.
 - The rules are in `duplicates.py` if you want to adjust them.
+
+### More than one copy
+Own Aja on CD *and* on vinyl? Add each as its own entry (**Add another copy** on a details page copies
+everything over, so you only change the format, edition or location). Each copy keeps its own format,
+edition, location, condition and loans.
+
+- **Which entries are copies of each other:** same media type, title and creator (ignoring capitals,
+  punctuation and a leading "The"), and the same year. A copy with no year joins the others if they all agree
+  on one. Two different albums both called "Live" by the same band, from different years, stay apart.
+- **Browsing** shows the album once, marked **2 copies**, with a link to each copy (Vinyl · 2019 remaster,
+  CD...). Any copy on loan is named, and the locations of the copies you have at home are listed.
+  **List copies separately** (beside Sort by) gives every copy its own card again; **Group copies together**
+  switches back. Your choice is remembered. The count above the list says how many copies there are in all.
+- **Each copy's page** has a **Your copies** section listing all of them, this one marked, with where each one
+  is or who has it. The other copies aren't repeated under More like this.
+- Parts of a box set aren't counted as copies of anything; they stay inside the set's card.
 
 ### Credits
 Each media type has its own credit fields. The main credit is shown first:

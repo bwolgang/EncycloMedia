@@ -40,6 +40,21 @@
   .facts.copy dd a { color: inherit; text-decoration-color: var(--line); }
   .facts.copy dd a:hover { color: var(--accent); }
   .facts .multiline { white-space: pre-wrap; }
+  .copies-n { font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--chip); border: 1px solid var(--line);
+              color: var(--ink); letter-spacing: 0; vertical-align: 1px; }
+  ul.copies { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line);
+              border-radius: 10px; overflow: hidden; }
+  ul.copies li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 14px;
+                 border-bottom: 1px solid var(--line); }
+  ul.copies li:last-child { border-bottom: 0; }
+  ul.copies li.this { background: var(--chip); }
+  ul.copies b a { color: inherit; }
+  ul.copies b a:hover { color: var(--accent); }
+  .this-mark { font-size: 11px; color: var(--muted); margin-left: 4px; }
+  .copy-sub { font-size: 12px; color: var(--muted); margin-top: 1px; }
+  .copy-status { font-size: 13px; color: var(--muted); text-align: right; }
+  .copy-status.out { color: var(--err); }
+
   .empty-copy { font-size: 14px; margin: 0; }
   .circ-box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
   .status { display: flex; gap: 10px; align-items: flex-start; }
@@ -317,6 +332,29 @@
       </details>
       <datalist id="partKinds">{% for k in part_kinds %}<option value="{{ k }}">{% endfor %}</datalist>
       {% if linkable %}<datalist id="linkable">{% for i in linkable %}<option value="{{ i.title }}{% if item_summary(i) %} — {{ item_summary(i) }}{% endif %} #{{ i.id }}">{% endfor %}</datalist>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if copies|length > 1 %}
+    <section id="copies">
+      <h2>Your copies <span class="copies-n">{{ copies|length }}</span></h2>
+      <ul class="copies">
+        {% for c in copies %}
+        {% set out = copy_loans.get(c.id) %}
+        <li class="{{ 'this' if c.id == item.id }}">
+          <div>
+            {% if c.id == item.id %}<b>{{ copy_label(c, loop.index) }}</b> <span class="this-mark">this copy</span>
+            {% else %}<b><a href="{{ url_for('item', item_id=c.id) }}">{{ copy_label(c, loop.index) }}</a></b>{% endif %}
+            {% set bits = [c.extra.edition if c.extra.edition and c.extra.edition not in copy_label(c, loop.index) else None,
+                           c.extra.edition_year, c.extra.label if c.media_type == 'music' else c.extra.publisher]|select|list %}
+            {% if bits %}<div class="copy-sub">{{ bits|join(' · ') }}</div>{% endif %}
+          </div>
+          <div class="copy-status {{ ('out overdue' if out.overdue else 'out') if out }}">
+            {% if out %}On loan to {{ out.borrower }}{% elif c.extra.location %}{{ c.extra.location }}{% else %}In your collection{% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
     </section>
     {% endif %}
 
