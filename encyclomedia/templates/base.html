@@ -32,7 +32,9 @@
   .brand { font-family: Georgia, "Times New Roman", serif; font-size: 22px; font-weight: 700;
            color: var(--ink); text-decoration: none; letter-spacing: .3px; }
   .brand span { color: var(--accent); }
-  .actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  /* Scoped to the header: pages have their own ".actions" button rows. */
+  header .header-actions { margin-left: auto; display: flex; flex-direction: row; align-items: center; gap: 10px;
+                           margin-top: 0; }
   /* Add item: a white plus in a green circle, with its label. */
   .add-btn { display: inline-flex; align-items: center; gap: 8px; padding: 4px 14px 4px 4px; border-radius: 999px;
              font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; white-space: nowrap;
@@ -108,7 +110,7 @@
 <header><div class="wrap">
   <a class="brand" href="{{ url_for('index') }}">Encyclo<span>Media</span></a>
   {% set tab = active_tab|default('') %}
-  <div class="actions">
+  <div class="header-actions">
     <a class="add-btn" href="{{ url_for('add', type=tab) if tab in TYPE_SLUG else url_for('add') }}"
        title="Add an item to your catalog">
       <span class="plus" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11"

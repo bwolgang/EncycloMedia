@@ -2468,3 +2468,19 @@ def test_header_has_add_button_and_menu(tmp_path):
     assert "Quit EncycloMedia" not in menu                                       # only in the packaged app
     settings = client.get("/settings").get_data(as_text=True)
     assert 'href="/settings" class="current"' in settings
+
+
+def test_header_layout_is_the_same_on_every_page(tmp_path):
+    """Pages style their own ".actions" rows; the header mustn't pick those rules up."""
+    db = tmp_path / "l.db"
+    c = Catalog(db)
+    item = c.add("book", "Dune", creator="Frank Herbert")
+    c.conn.close()
+    app = create_app(db)
+    app.testing = True
+    client = app.test_client()
+    for url in ("/", "/books", f"/item/{item}", f"/item/{item}/edit", "/add", "/artists", "/genres", "/settings"):
+        page = client.get(url).get_data(as_text=True)
+        header = page[page.index("<header>"):page.index("</header>")]
+        assert '<div class="header-actions">' in header, url
+        assert 'class="actions"' not in header, url
