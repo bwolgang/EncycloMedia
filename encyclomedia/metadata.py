@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
@@ -67,7 +68,7 @@ class MetadataError(Exception):
 
 
 # --------------------------------------------------------------------------- http
-def _http(url, params=None, headers=None, data=None, method=None, timeout=12):
+def _http(url, params=None, headers=None, data=None, method=None, timeout=12, retry_on_503=False):
     if params:
         url += ("&" if "?" in url else "?") + urlencode(params)
     if isinstance(data, str):
@@ -78,6 +79,13 @@ def _http(url, params=None, headers=None, data=None, method=None, timeout=12):
         with urlopen(req, timeout=timeout) as resp:
             return json.load(resp)
     except HTTPError as e:
+        if e.code == 503 and retry_on_503:
+            err = _RateLimited(f"{urlparse(url).netloc} returned HTTP 503")
+            try:
+                err.retry_after = float(e.headers.get("Retry-After") or 0)
+            except (TypeError, ValueError):
+                err.retry_after = 0
+            raise err from e
         raise MetadataError(f"{urlparse(url).netloc} returned HTTP {e.code}") from e
     except URLError as e:
         raise MetadataError(f"Could not reach {urlparse(url).netloc}: {e.reason}") from e
@@ -249,16 +257,46 @@ def books_by_title(query: str, limit=5) -> list[dict]:
 
 # --------------------------------------------------------------------------- music
 MUSICBRAINZ = "https://musicbrainz.org/ws/2"
+COVER_ART = "https://coverartarchive.org"
+_mb_lock = threading.Lock()      # one MusicBrainz call at a time, even with several searches running
 _last_mb_call = 0.0
+_mb_cache: dict = {}             # recent answers, so searching again doesn't call MusicBrainz again
+MB_CACHE_SECONDS = 600
+MB_SPACING = 1.1                 # seconds between calls: MusicBrainz allows one per second on average
+MB_RETRY_WAITS = (2, 4)          # after a 503 ("slow down"), wait and try again, twice
+
+
+class _RateLimited(MetadataError):
+    retry_after = 0.0
 
 
 def _musicbrainz(path, params):
+    """Call MusicBrainz politely: spaced at least MB_SPACING apart across all threads,
+    retried after a 503, and remembered for a few minutes."""
     global _last_mb_call
-    wait = 1.05 - (time.monotonic() - _last_mb_call)  # their limit is 1 request/second
-    if wait > 0:
-        time.sleep(wait)
-    _last_mb_call = time.monotonic()
-    return _http(f"{MUSICBRAINZ}/{path}", {**params, "fmt": "json"})
+    key = (path, tuple(sorted(params.items())))
+    hit = _mb_cache.get(key)
+    if hit and time.monotonic() - hit[0] < MB_CACHE_SECONDS:
+        return hit[1]
+    with _mb_lock:
+        for attempt in range(len(MB_RETRY_WAITS) + 1):
+            wait = MB_SPACING - (time.monotonic() - _last_mb_call)
+            if wait > 0:
+                time.sleep(wait)
+            _last_mb_call = time.monotonic()
+            try:
+                data = _http(f"{MUSICBRAINZ}/{path}", {**params, "fmt": "json"}, retry_on_503=True)
+                break
+            except _RateLimited as e:
+                if attempt == len(MB_RETRY_WAITS):
+                    raise MetadataError("MusicBrainz is busy or asking for a slower pace right now. Wait a few "
+                                        "seconds, then try again.") from e
+                time.sleep(max(MB_RETRY_WAITS[attempt], e.retry_after or 0))
+    _mb_cache[key] = (time.monotonic(), data)
+    if len(_mb_cache) > 200:   # keep it small
+        for old in sorted(_mb_cache, key=lambda k: _mb_cache[k][0])[:50]:
+            _mb_cache.pop(old, None)
+    return data
 
 
 _FEATURING = re.compile(r"\b(feat\.?|featuring|ft\.?|with)\b", re.I)
@@ -312,17 +350,101 @@ def parse_musicbrainz_release(r: dict) -> dict:
     )
 
 
-def music_search(query="", barcode="", limit=5, with_tracklist=True) -> list[dict]:
-    digits = re.sub(r"\D", "", barcode)
-    q = f"barcode:{digits}" if barcode else query
-    data = _musicbrainz("release/", {"query": q, "limit": limit})
-    results = [parse_musicbrainz_release(r) for r in data.get("releases", [])]
-    if with_tracklist and results and results[0]["extra"].get("musicbrainz_id"):
-        # Search results don't include tracks or genres; look up the best match in full.
-        full = _musicbrainz(f"release/{results[0]['extra']['musicbrainz_id']}",
-                            {"inc": "recordings+artist-credits+labels+genres+release-groups"})
-        results[0] = parse_musicbrainz_release(full)
-    return results
+_LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
+
+
+def _lucene(text: str) -> str:
+    return _LUCENE_SPECIAL.sub(r"\\\1", " ".join(str(text).split()))
+
+
+def music_query(query: str) -> str:
+    """A MusicBrainz release-group search for what was typed.
+    "Aja by Steely Dan", "Steely Dan - Aja" or "Aja / Steely Dan" search title and artist separately;
+    anything else ("Aja Steely Dan", "Aja") matches words in either, and albums matching both rank first."""
+    words = _lucene(query)
+    clauses = [f'releasegroup:"{words}"^3', f"releasegroup:({words})", f"artist:({words})"]
+    for sep, title_first in ((r"\s+by\s+", True), (r"\s+[-–—]\s+", False), (r"\s+/\s+", True)):
+        parts = re.split(sep, query.strip(), maxsplit=1, flags=re.I)
+        if len(parts) == 2 and all(p.strip() for p in parts):
+            # Ranked first, but the whole text still counts as a title ("Stand by Me").
+            title, artist = (parts if title_first else parts[::-1])
+            clauses.insert(0, f'(releasegroup:"{_lucene(title)}" AND artist:"{_lucene(artist)}")^5')
+            break
+    return " OR ".join(clauses)
+
+
+def parse_musicbrainz_release_group(g: dict) -> dict:
+    """An album as a search result. Details (track list, label, genres) come from
+    music_details() when it's picked."""
+    artist, performers = _artist_credit(g.get("artist-credit"))
+    main = [c for c in (g.get("artist-credit") or []) if c.get("name") and artist and c["name"] in artist]
+    artist_sort = ((main[0].get("artist") or {}).get("sort-name") if len(main) == 1 else None)
+    kind = " + ".join([g.get("primary-type") or "", *(g.get("secondary-types") or [])]).strip(" +")
+    cand = _candidate(
+        "music", g.get("title"), "MusicBrainz",
+        creator=artist, creator_sort=artist_sort,
+        year=_year(g.get("first-release-date")),
+        extra={"performers": performers, "musicbrainz_release_group": g.get("id"),
+               "cover_url": f"{COVER_ART}/release-group/{g['id']}/front-250" if g.get("id") else None},
+    )
+    cand["kind"] = kind or None                 # "Album", "Single", "Album + Live"... shown in the list
+    cand["details"] = {"type": "music", "id": g.get("id")} if g.get("id") else None
+    return cand
+
+
+def _album_rank(g: dict):
+    """Best first: MusicBrainz's score, then real albums over singles and compilations,
+    then the ones with the most releases (the famous album, not a namesake)."""
+    secondary = g.get("secondary-types") or []
+    return (-int(g.get("score") or 0), g.get("primary-type") != "Album", bool(secondary),
+            -len(g.get("releases") or []))
+
+
+def music_search(query="", barcode="", limit=5) -> list[dict]:
+    """Albums matching a title (and artist), or the exact pressing for a barcode."""
+    if barcode:
+        digits = re.sub(r"\D", "", barcode)
+        data = _musicbrainz("release/", {"query": f"barcode:{digits}", "limit": limit})
+        results = [parse_musicbrainz_release(r) for r in data.get("releases", [])]
+        if results and results[0]["extra"].get("musicbrainz_id"):
+            # A barcode names one pressing: fill in everything about it, tracks included.
+            full = _musicbrainz(f"release/{results[0]['extra']['musicbrainz_id']}",
+                                {"inc": "recordings+artist-credits+labels+genres+release-groups"})
+            results[0] = parse_musicbrainz_release(full)
+        return results
+    data = _musicbrainz("release-group/", {"query": music_query(query), "limit": 25})
+    groups = sorted(data.get("release-groups", []), key=_album_rank)
+    return [parse_musicbrainz_release_group(g) for g in groups[:limit]]
+
+
+def _pick_release(releases: list) -> dict | None:
+    """The original release of an album: the earliest official one that has its tracks listed."""
+    usable = [r for r in releases if any(m.get("tracks") for m in r.get("media") or [])]
+    official = [r for r in usable if (r.get("status") or "").lower() == "official"] or usable
+    dated = sorted(official, key=lambda r: (not r.get("date"), r.get("date") or ""))
+    return dated[0] if dated else None
+
+
+def music_details(release_group_id: str) -> dict:
+    """Everything worth filling in for an album picked from a title search: track list, record
+    label and genres from its original release. Your copy's own pressing details (format,
+    barcode, edition year) are left for you, since they differ between pressings."""
+    group = _musicbrainz(f"release-group/{release_group_id}", {"inc": "artist-credits+genres+tags"})
+    browse = _musicbrainz("release", {"release-group": release_group_id, "status": "official",
+                                      "inc": "recordings+labels+media+artist-credits", "limit": 50})
+    cand = parse_musicbrainz_release_group(group)
+    original = _pick_release(browse.get("releases", []))
+    if original:
+        tracks = [t.get("title") for m in original.get("media") or [] for t in m.get("tracks") or [] if t.get("title")]
+        labels = original.get("label-info") or []
+        cand["extra"]["tracklist"] = "; ".join(tracks) or None
+        cand["extra"]["label"] = (labels[0].get("label") or {}).get("name") if labels else None
+        cand["extra"]["musicbrainz_id"] = original.get("id")
+    genres = sorted(group.get("genres") or [], key=lambda g: -int(g.get("count") or 0))
+    cand["genre"] = ", ".join(g["name"] for g in genres[:3]) or None
+    cand["extra"] = {k: v for k, v in cand["extra"].items() if v not in (None, "", [])}
+    cand.pop("details", None)
+    return cand
 
 
 # --------------------------------------------------------------------------- movies
@@ -597,6 +719,14 @@ def wikipedia_search(media_type: str, query: str, limit=5) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- entry point
+def details(media_type: str, ident: str) -> dict:
+    """Full details for a search result that was listed briefly (currently: albums)."""
+    if media_type == "music":
+        return music_details(ident)
+    raise MetadataError(f"No further details to look up for {media_type}.")
+
+
+
 def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5) -> list[dict]:
     """Look up candidates for an item. `code` is an ISBN or barcode; a query that
     looks like one is treated as one."""

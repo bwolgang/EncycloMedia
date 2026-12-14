@@ -838,6 +838,14 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
             return jsonify(error=str(e)), 502
         return jsonify(results=results)
 
+    @app.get("/api/lookup/details")
+    def api_lookup_details():
+        """Full details for a search result that was listed briefly (an album from a title search)."""
+        try:
+            return jsonify(result=metadata.details(request.args.get("type", ""), request.args.get("id", "")))
+        except metadata.MetadataError as e:
+            return jsonify(error=str(e)), 502
+
     @app.get("/api/search")
     def api_search():
         q = request.args.get("q", "")

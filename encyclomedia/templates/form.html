@@ -271,7 +271,7 @@ function syncLookup() {
   document.getElementById('lookupQ').placeholder = LOOKUP_BY[t][0];
   document.getElementById('lookupHint').textContent = LOOKUP_BY[t][1];
   // Results for another media type are no use: search again for this one.
-  if (lastLookupType && lastLookupType !== t && document.getElementById('lookupQ').value.trim()) lookup();
+  if (lastLookupType && lastLookupType !== t && document.getElementById('lookupQ').value.trim() && !lookupBusy) lookup();
 }
 
 function syncType() {
@@ -404,10 +404,15 @@ q.value = form.elements['title'].value;
 q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } });
 document.getElementById('lookupBtn').addEventListener('click', lookup);
 
+let lookupBusy = false;   // one search at a time: MusicBrainz turns away rapid repeat requests
 async function lookup() {
   const msg = document.getElementById('lookupMsg'), list = document.getElementById('cands');
   const t = currentType();
   if (!q.value.trim()) { msg.textContent = 'Type a title first.'; return; }
+  if (lookupBusy) return;
+  lookupBusy = true;
+  const btn = document.getElementById('lookupBtn');
+  btn.disabled = true;
   list.innerHTML = ''; msg.textContent = `Searching ${LOOKUP_SOURCES[t]}…`;
   lastLookupType = t;
   try {
@@ -426,13 +431,32 @@ async function lookup() {
       const text = document.createElement('div');
       text.textContent = (c.title || '(untitled)') + (c.extra.subtitle ? `: ${c.extra.subtitle}` : '');
       const sub = document.createElement('small');
-      sub.textContent = [c.creator, c.year, c.extra.platform || c.format, c.source].filter(Boolean).join(' · ');
+      sub.textContent = [c.creator, c.year, c.kind, c.extra.platform || c.format, c.source].filter(Boolean).join(' · ');
       text.appendChild(sub);
       b.append(img, text);
-      b.addEventListener('click', () => fill(c));
+      b.addEventListener('click', () => choose(c, b));
       li.appendChild(b); list.appendChild(li);
     });
   } catch (e) { msg.textContent = 'Lookup failed: ' + e; }
+  finally {
+    lookupBusy = false; btn.disabled = false;
+    if (lastLookupType !== currentType() && q.value.trim()) lookup();   // the type changed meanwhile
+  }
+}
+
+// A result listed briefly (an album from a title search) gets its full details when picked.
+async function choose(c, button) {
+  if (!c.details) return fill(c);
+  const msg = document.getElementById('lookupMsg');
+  msg.textContent = `Getting the track list and details from ${c.source}…`;
+  document.querySelectorAll('#cands button').forEach(b => b.disabled = true);
+  try {
+    const res = await fetch(`{{ url_for('api_lookup_details') }}?type=${c.details.type}&id=${encodeURIComponent(c.details.id)}`);
+    const data = await res.json();
+    if (data.error) { fill(c); msg.textContent = `Filled the basics. ${data.error}`; return; }
+    fill(data.result);
+  } catch (e) { fill(c); msg.textContent = 'Filled the basics; the full details could not be fetched.'; }
+  finally { document.querySelectorAll('#cands button').forEach(b => b.disabled = false); }
 }
 
 function fill(c) {

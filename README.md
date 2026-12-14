@@ -349,6 +349,16 @@ Every media type works without any setup:
 | movie | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` |
 | game | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` |
 
+- **Music:**
+  - **By title**, the results are *albums*, one per album rather than every pressing: full-length albums
+    first, then the most widely released (so "Aja" puts Steely Dan's Aja first).
+  - You can add the artist ("Aja Steely Dan"), or say which is which: "Aja by Steely Dan" or "Steely Dan - Aja".
+  - Picking an album fills in its title, artist, year, genres, cover, record label and track list, from its
+    original release. Your own pressing's format, barcode and edition year are left for you to fill in.
+  - **By barcode**, it finds your exact pressing and fills in everything, including those.
+  - MusicBrainz allows about one request per second per computer, and refuses more with "503". EncycloMedia
+    queues its requests one at a time, waits and retries if refused, and remembers recent answers for 10
+    minutes. If MusicBrainz is busy anyway, you'll see a message asking you to try again in a few seconds.
 - **Movies and games from Wikipedia** come with:
   - title, year, genres and a short summary (copied into Notes, marked "Summary from Wikipedia");
   - the poster or cover art from the Wikipedia article;

@@ -2484,3 +2484,168 @@ def test_header_layout_is_the_same_on_every_page(tmp_path):
         header = page[page.index("<header>"):page.index("</header>")]
         assert '<div class="header-actions">' in header, url
         assert 'class="actions"' not in header, url
+
+
+# --------------------------------------------------------------------------- MusicBrainz albums and politeness
+def _credit(name, sort=None):
+    return [{"name": name, "joinphrase": "", "artist": {"id": "a-" + name, "name": name, "sort-name": sort or name}}]
+
+
+AJA_GROUPS = {"release-groups": [
+    {"id": "rg-single", "score": 100, "title": "Aja", "primary-type": "Single", "first-release-date": "1978",
+     "artist-credit": _credit("Steely Dan"), "releases": [{"id": "s1"}]},
+    {"id": "rg-other", "score": 100, "title": "Aja", "primary-type": "Album", "first-release-date": "2019-05-01",
+     "artist-credit": _credit("Aja Volkman"), "releases": [{"id": "o1"}]},
+    {"id": "rg-aja", "score": 100, "title": "Aja", "primary-type": "Album", "first-release-date": "1977-09-23",
+     "artist-credit": _credit("Steely Dan"), "releases": [{"id": f"r{i}"} for i in range(40)]},
+    {"id": "rg-live", "score": 100, "title": "Aja", "primary-type": "Album", "secondary-types": ["Live"],
+     "first-release-date": "2010", "artist-credit": _credit("Steely Dan"), "releases": [{"id": "l1"}, {"id": "l2"}]},
+    {"id": "rg-weak", "score": 60, "title": "Ajax", "primary-type": "Album", "artist-credit": _credit("Ajax"),
+     "releases": [{"id": f"x{i}"} for i in range(90)]},
+]}
+AJA_GROUP = {"id": "rg-aja", "title": "Aja", "primary-type": "Album", "first-release-date": "1977-09-23",
+             "artist-credit": _credit("Steely Dan"),
+             "genres": [{"name": "jazz rock", "count": 9}, {"name": "yacht rock", "count": 2},
+                        {"name": "pop rock", "count": 5}, {"name": "soft rock", "count": 3}]}
+AJA_RELEASES = {"releases": [
+    {"id": "cd-1999", "status": "Official", "date": "1999-11-16", "barcode": "008811193727",
+     "label-info": [{"label": {"name": "MCA Records"}}],
+     "media": [{"format": "CD", "tracks": [{"title": "Black Cow"}, {"title": "Aja"}]}]},
+    {"id": "lp-1977", "status": "Official", "date": "1977-09-23", "barcode": "",
+     "label-info": [{"label": {"name": "ABC Records"}}],
+     "media": [{"format": "12\" Vinyl", "tracks": [{"title": "Black Cow"}, {"title": "Aja"}, {"title": "Deacon Blues"}]},
+               {"format": "12\" Vinyl", "tracks": [{"title": "Peg"}, {"title": "Home at Last"}]}]},
+    {"id": "promo", "status": "Promotion", "date": "1977-08-01", "media": [{"tracks": [{"title": "Peg"}]}]},
+    {"id": "undated", "status": "Official", "media": [{"tracks": [{"title": "Peg"}]}]},
+]}
+
+
+def fake_musicbrainz(calls):
+    def fake_http(url, params=None, headers=None, retry_on_503=False, **kw):
+        calls.append((url, dict(params or {})))
+        path = url.split("/ws/2/", 1)[1]
+        if path == "release-group/":
+            return AJA_GROUPS
+        if path == "release-group/rg-aja":
+            return AJA_GROUP
+        if path == "release":
+            assert params["release-group"] == "rg-aja" and params["status"] == "official"
+            return AJA_RELEASES
+        raise AssertionError(path)
+    return fake_http
+
+
+@pytest.fixture
+def quick_musicbrainz(monkeypatch):
+    monkeypatch.setattr(metadata, "MB_SPACING", 0)
+    monkeypatch.setattr(metadata, "MB_RETRY_WAITS", (0, 0))
+    metadata._mb_cache.clear()
+    yield
+    metadata._mb_cache.clear()
+
+
+def test_music_title_search_lists_albums_best_first(monkeypatch, quick_musicbrainz):
+    calls = []
+    monkeypatch.setattr(metadata, "_http", fake_musicbrainz(calls))
+    results = metadata.lookup("music", "Aja")
+    assert len(calls) == 1 and calls[0][1]["query"] == 'releasegroup:"Aja"^3 OR releasegroup:(Aja) OR artist:(Aja)'
+    # Albums before singles and live albums; among albums, the one with the most releases first.
+    assert [r["extra"]["musicbrainz_release_group"] for r in results] == [
+        "rg-aja", "rg-other", "rg-live", "rg-single", "rg-weak"]
+    aja = results[0]
+    assert (aja["title"], aja["creator"], aja["year"], aja["kind"]) == ("Aja", "Steely Dan", 1977, "Album")
+    assert aja["extra"]["cover_url"] == "https://coverartarchive.org/release-group/rg-aja/front-250"
+    assert aja["details"] == {"type": "music", "id": "rg-aja"} and "tracklist" not in aja["extra"]
+    assert results[2]["kind"] == "Album + Live"
+    # Searching again is answered from memory: MusicBrainz isn't asked twice.
+    metadata.lookup("music", "Aja")
+    assert len(calls) == 1
+
+
+def test_music_details_come_from_the_original_release(monkeypatch, quick_musicbrainz):
+    calls = []
+    monkeypatch.setattr(metadata, "_http", fake_musicbrainz(calls))
+    aja = metadata.details("music", "rg-aja")
+    assert len(calls) == 2
+    assert aja["title"] == "Aja" and aja["year"] == 1977 and aja["creator"] == "Steely Dan"
+    assert aja["extra"]["tracklist"] == "Black Cow; Aja; Deacon Blues; Peg; Home at Last"   # the 1977 LP
+    assert aja["extra"]["label"] == "ABC Records" and aja["extra"]["musicbrainz_id"] == "lp-1977"
+    assert aja["genre"] == "jazz rock, pop rock, soft rock"
+    # Pressing details belong to your own copy, so they're left blank.
+    assert not ({"barcode", "edition_year", "discs"} & set(aja["extra"])) and aja["format"] is None
+    assert "details" not in aja
+    with pytest.raises(metadata.MetadataError):
+        metadata.details("book", "x")
+
+
+def test_music_query_handles_artist_and_title_together():
+    q = metadata.music_query("Aja by Steely Dan")
+    assert q.startswith('(releasegroup:"Aja" AND artist:"Steely Dan")^5 OR releasegroup:"Aja by Steely Dan"^3')
+    assert metadata.music_query("Steely Dan - Aja").startswith('(releasegroup:"Aja" AND artist:"Steely Dan")^5')
+    assert 'releasegroup:"Stand by Me"^3' in metadata.music_query("Stand by Me")   # still a whole title too
+    assert metadata.music_query('AC/DC "Back in Black"').startswith('releasegroup:"AC\\/DC \\"Back in Black\\""^3')
+
+
+def test_musicbrainz_calls_are_spaced_retried_and_explained(monkeypatch, quick_musicbrainz):
+    slept, attempts = [], []
+    real_sleep = metadata.time.sleep
+    monkeypatch.setattr(metadata.time, "sleep", lambda s: slept.append(round(s, 2)))
+
+    def flaky(url, params=None, retry_on_503=False, **kw):
+        assert retry_on_503
+        attempts.append(url)
+        if len(attempts) < 3:
+            err = metadata._RateLimited("musicbrainz.org returned HTTP 503")
+            err.retry_after = 3 if len(attempts) == 1 else 0
+            raise err
+        return {"ok": True}
+    monkeypatch.setattr(metadata, "_http", flaky)
+    monkeypatch.setattr(metadata, "MB_RETRY_WAITS", (2, 4))
+    assert metadata._musicbrainz("release-group/", {"query": "x"}) == {"ok": True}
+    assert len(attempts) == 3 and 3 in slept and 4 in slept        # Retry-After respected, then backed off
+
+    def always_busy(url, params=None, retry_on_503=False, **kw):
+        raise metadata._RateLimited("musicbrainz.org returned HTTP 503")
+    monkeypatch.setattr(metadata, "_http", always_busy)
+    with pytest.raises(metadata.MetadataError, match="MusicBrainz is busy"):
+        metadata._musicbrainz("release-group/", {"query": "y"})
+
+    # Calls from several threads at once go out one at a time, spaced apart.
+    import threading
+    stamps = []
+    monkeypatch.setattr(metadata.time, "sleep", real_sleep)
+    monkeypatch.setattr(metadata, "MB_SPACING", 0.05)
+    monkeypatch.setattr(metadata, "_http", lambda url, params=None, **kw: stamps.append(metadata.time.monotonic()) or {})
+    threads = [threading.Thread(target=metadata._musicbrainz, args=("release/", {"query": str(i)})) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    stamps.sort()
+    assert len(stamps) == 4 and all(b - a >= 0.045 for a, b in zip(stamps, stamps[1:]))
+
+
+def test_real_503_becomes_rate_limited(monkeypatch):
+    from urllib.error import HTTPError
+    from email.message import Message
+    headers = Message()
+    headers["Retry-After"] = "5"
+
+    def refuse(req, timeout=None):
+        raise HTTPError(req.full_url, 503, "Service Unavailable", headers, None)
+    monkeypatch.setattr(metadata, "urlopen", refuse)
+    with pytest.raises(metadata._RateLimited) as err:
+        metadata._http("https://musicbrainz.org/ws/2/release/", {"query": "x"}, retry_on_503=True)
+    assert err.value.retry_after == 5
+    with pytest.raises(metadata.MetadataError, match="HTTP 503"):
+        metadata._http("https://musicbrainz.org/ws/2/release/", {"query": "x"})
+
+
+def test_web_lookup_details(tmp_path, monkeypatch, quick_musicbrainz):
+    monkeypatch.setattr(metadata, "_http", fake_musicbrainz([]))
+    app = create_app(tmp_path / "d.db")
+    app.testing = True
+    client = app.test_client()
+    data = client.get("/api/lookup/details?type=music&id=rg-aja").get_json()
+    assert data["result"]["extra"]["tracklist"].startswith("Black Cow")
+    assert client.get("/api/lookup/details?type=book&id=x").status_code == 502
