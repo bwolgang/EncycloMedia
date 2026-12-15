@@ -312,7 +312,7 @@
               {% else %}
                 <form method="post" action="{{ url_for('sets.part_entry', part_id=p.id) }}">
                   <label>Give it its own entry, for details like runtime, cast or pages
-                    <select name="media_type">{% for mt in MEDIA_TYPES %}<option value="{{ mt }}" {{ 'selected' if mt == part_type_guess(p.kind, t) }}>{{ ITEM_NOUN[mt]|capitalize }} entry</option>{% endfor %}</select></label>
+                    <select name="media_type">{% for mt in MEDIA_TYPES %}<option value="{{ mt }}" {{ 'selected' if mt == part_type_guess(p.kind, t) }}>{{ ITEM_NOUN[mt][:1]|upper ~ ITEM_NOUN[mt][1:] }} entry</option>{% endfor %}</select></label>
                   <button type="submit">Create entry</button>
                 </form>
                 {% if linkable %}

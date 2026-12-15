@@ -33,16 +33,16 @@ from . import covers, genre_tree
 from .duplicates import DuplicateIndex, item_code, text_key
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
-MEDIA_TYPES = ("book", "music", "movie", "game")
+MEDIA_TYPES = ("book", "music", "movie", "tv", "game")
 
 # Fields every item has.
 CORE_FIELDS = ("title", "creator", "year", "genre", "format", "tags", "notes")
 
 # What "creator" (the main credit) means for each type. For games it is the studio
 # that made the game, which is what earlier versions stored there as "Developer".
-CREATOR_LABEL = {"book": "Author", "music": "Artist", "movie": "Director", "game": "Game studio"}
+CREATOR_LABEL = {"book": "Author", "music": "Artist", "movie": "Director", "tv": "Creator", "game": "Game studio"}
 
 # Further credits for each type, shown next to the main credit. Stored in the JSON
 # `extra` column. Names can be comma separated ("Bilal, Anna Wise").
@@ -50,6 +50,7 @@ CREDIT_FIELDS = {
     "book": ("illustrator",),
     "music": ("performers", "label"),
     "movie": ("composer",),
+    "tv": ("composer",),
     "game": ("designer",),
 }
 CREDIT_LABELS = {"illustrator": "Illustrator", "performers": "Performers", "label": "Record label",
@@ -60,7 +61,7 @@ PEOPLE_FIELDS = ("illustrator", "performers", "composer", "designer")
 # What "year" means for each type. It is always the original release, so a 1937
 # novel says 1937 even if your copy is a 2012 printing; that goes in edition_year.
 YEAR_LABEL = {"book": "First published", "music": "Original release",
-              "movie": "Release year", "game": "Release year"}
+              "movie": "Release year", "tv": "First aired", "game": "Release year"}
 
 # Details about your physical copy, the same for every media type. Stored in the
 # JSON `extra` column alongside the type-specific fields, and included in search.
@@ -74,7 +75,7 @@ COPY_LABELS = {"edition": "Edition", "location": "Location", "origin": "Origin",
 
 # Fields shown right under the title (a book's subtitle, e.g. "A How-to-Do-It Manual for
 # Librarians"). They're also in EXTRA_FIELDS, so search, CSV and auto-fill include them.
-TITLE_FIELDS = {"book": ("subtitle",), "music": (), "movie": (), "game": ()}
+TITLE_FIELDS = {"book": ("subtitle",), "music": (), "movie": (), "tv": (), "game": ()}
 
 # Type-specific fields, stored in the JSON `extra` column.
 # Credit fields come first so CSV exports and forms list them together.
@@ -84,6 +85,9 @@ EXTRA_FIELDS = {
     "music": (*CREDIT_FIELDS["music"], "barcode", "catalog_number", "country", "edition_year", "tracklist", "discs",
               "discogs_id", "cover_url"),
     "movie": (*CREDIT_FIELDS["movie"], "upc", "runtime", "rating", "cast", "synopsis", "cover_url"),
+    # A TV entry is a show as you own it; which season(s) you have goes in Edition ("Season 2").
+    "tv": (*CREDIT_FIELDS["tv"], "network", "aired", "seasons", "episodes", "runtime", "rating", "cast", "upc",
+           "synopsis", "cover_url"),
     "game": (*CREDIT_FIELDS["game"], "platform", "publisher", "players", "barcode", "synopsis", "cover_url"),
 }
 
@@ -102,7 +106,7 @@ WEIGHTS = {"title": 10.0, "creator": 6.0, "genre": 3.0, "tags": 3.0, "notes": 1.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
     id         INTEGER PRIMARY KEY,
-    media_type TEXT NOT NULL CHECK (media_type IN ('book','music','movie','game')),
+    media_type TEXT NOT NULL CHECK (media_type IN ({TYPES})),
     title      TEXT NOT NULL,
     creator    TEXT,
     year       INTEGER,
@@ -213,7 +217,7 @@ CREATE TABLE IF NOT EXISTS isbn_lookups (
     isbn        TEXT NOT NULL,
     looked_up_on TEXT NOT NULL DEFAULT CURRENT_DATE
 );
-"""
+""".replace("{TYPES}", ", ".join(f"'{t}'" for t in MEDIA_TYPES))
 
 FTS_SCHEMA = """
 CREATE VIRTUAL TABLE items_fts USING fts5(
@@ -265,9 +269,9 @@ def name_key(name) -> str:
 
 
 # Media types whose main credit is (almost always) a person, so it files by surname
-# automatically: authors and directors. Artists can be bands, and game studios are
+# automatically: authors, directors and TV creators. Artists can be bands, and game studios are
 # companies, so those file as written unless given a "File under" name.
-PERSON_TYPES = ("book", "movie")
+PERSON_TYPES = ("book", "movie", "tv")
 
 _SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "phd", "md"}
 # Lowercase particles go after the given name, as libraries do: Beethoven, Ludwig van.
@@ -364,6 +368,8 @@ class Catalog:
                 self.conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
         if "tags" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(collections)")}:
             self.conn.execute("ALTER TABLE collections ADD COLUMN tags TEXT")  # collections made before tags
+        if 0 < version < 7:
+            self._allow_new_media_types()
         if version < SCHEMA_VERSION:
             self.conn.executescript(
                 "DROP TRIGGER IF EXISTS items_ai; DROP TRIGGER IF EXISTS items_ad;"
@@ -401,6 +407,46 @@ class Catalog:
 
     # Exactly what auto-fill wrote: one paragraph, a blank line, then the credit. Anything else in
     # the notes means you've written there too, so they stay put.
+    def _allow_new_media_types(self):
+        """Let the items table hold media types added since the catalog was made (TV, in
+        version 7). SQLite can't change a table's rules in place, so the table is rebuilt: a copy
+        with the new rules, every row copied across with the same ids, then swapped in. A backup
+        is made first, every link from other tables is checked afterwards, and if anything goes
+        wrong nothing changes."""
+        sql = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'").fetchone()[0]
+        allowed = ", ".join(f"'{t}'" for t in MEDIA_TYPES)
+        new_sql, n = re.subn(r"CHECK\s*\(\s*media_type\s+IN\s*\([^)]*\)\s*\)", f"CHECK (media_type IN ({allowed}))", sql)
+        if n == 0 or all(f"'{t}'" in sql for t in MEDIA_TYPES):
+            return   # no such rule, or it already allows every type
+        if self.conn.execute("SELECT EXISTS (SELECT 1 FROM items)").fetchone()[0]:
+            from . import backup
+            settings = {r[0]: r[1] for r in self.conn.execute("SELECT key, value FROM settings")}
+            folder = backup.backup_dir(self.db_path, settings)
+            try:
+                if folder:
+                    backup.make_backup(self.db_path, folder, kind="before-upgrade")
+            except (backup.BackupError, OSError):
+                pass   # e.g. a backup folder that has gone away; the rebuild below is all-or-nothing anyway
+        cols = ", ".join(f'"{r["name"]}"' for r in self.conn.execute("PRAGMA table_info(items)"))
+        self.conn.commit()
+        self.conn.execute("PRAGMA foreign_keys = OFF")   # so dropping the old table deletes nothing else
+        try:
+            self.conn.execute("BEGIN")
+            self.conn.execute(re.sub(r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?\"?items\"?", "CREATE TABLE items_new",
+                                     new_sql, count=1))
+            self.conn.execute(f"INSERT INTO items_new ({cols}) SELECT {cols} FROM items")
+            self.conn.execute("DROP TABLE items")
+            self.conn.execute("ALTER TABLE items_new RENAME TO items")
+            broken = self.conn.execute("PRAGMA foreign_key_check").fetchall()
+            if broken:
+                raise sqlite3.DatabaseError(f"{len(broken)} links between tables wouldn't survive the upgrade")
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
+        finally:
+            self.conn.execute("PRAGMA foreign_keys = ON")
+
     _WIKIPEDIA_SUMMARY = re.compile(r"\A[^\n]+\n\n\(Summary from Wikipedia\)\s*\Z")
 
     def _move_wikipedia_summaries(self):

@@ -392,7 +392,7 @@ def test_web_settings_page_saves_keys_without_showing_them(tmp_path, monkeypatch
     client = app.test_client()
     page = client.get("/settings").get_data(as_text=True)
     assert "Not set: using Wikipedia" in page and "not endorsed or certified by TMDB" in page
-    assert page.count("with facts from Wikidata") == 2           # movies and games
+    assert page.count("with facts from Wikidata") == 3           # movies, TV and games
     client.post("/settings", data={"TMDB_API_KEY": " secret-tmdb-key "})
     assert {k: v for k, v in Catalog(db).settings().items() if k != "secret_key"} == {"TMDB_API_KEY": "secret-tmdb-key"}
     assert metadata.source_for("movie") == "TMDB"
@@ -906,9 +906,10 @@ def test_cli_copy_fields(tmp_path, capsys):
 # --------------------------------------------------------------------------- per-type credits
 def test_credit_fields_per_type():
     from encyclomedia.catalog import CREATOR_LABEL, CREDIT_FIELDS, EXTRA_FIELDS
-    assert CREATOR_LABEL == {"book": "Author", "music": "Artist", "movie": "Director", "game": "Game studio"}
+    assert CREATOR_LABEL == {"book": "Author", "music": "Artist", "movie": "Director", "tv": "Creator",
+                             "game": "Game studio"}
     assert CREDIT_FIELDS == {"book": ("illustrator",), "music": ("performers", "label"),
-                             "movie": ("composer",), "game": ("designer",)}
+                             "movie": ("composer",), "tv": ("composer",), "game": ("designer",)}
     for t, fields in CREDIT_FIELDS.items():
         assert EXTRA_FIELDS[t][:len(fields)] == fields  # stored with the type, listed first
 
@@ -967,7 +968,8 @@ def test_form_shows_and_saves_each_types_credits(cat):
     client = app.test_client()
     page = client.get("/add?type=book").get_data(as_text=True)
     for name in ("illustrator", "performers", "label", "composer", "designer"):
-        assert f'name="extra__{name}"' in page and page.count(f'name="extra__{name}"') == 1, name
+        # Composer is a credit for both movies and TV; only the chosen type's box is sent.
+        assert page.count(f'name="extra__{name}"') == (2 if name == "composer" else 1), name
     assert "Game studio" in page                        # creator label for games, used by the script
     # Only the submitted type's credits are kept, even if other types' boxes were filled.
     client.post("/add", data={"media_type": "movie", "title": "Arrival", "creator": "Denis Villeneuve",
@@ -2880,7 +2882,8 @@ def test_backup_cli(tmp_path, capsys, monkeypatch):
     ("Kind Of Blue (Legacy Edition) CD", "music", "Kind Of Blue", "CD", None),
 ])
 def test_product_names_become_titles(name, media_type, title, fmt, platform):
-    assert metadata.product_details(name, media_type) == {"title": title, "format": fmt, "platform": platform}
+    assert metadata.product_details(name, media_type) == {"title": title, "format": fmt, "platform": platform,
+                                                          "edition": None}
 
 
 def test_product_name_reads_upcitemdb(monkeypatch):
@@ -3057,7 +3060,7 @@ def test_stats_numbers(tmp_path):
     c.lend(a, "Chris")
     c.lend(b, "Sam", loaned_on="2026-01-01", due_on="2026-02-01")
     s = c.stats(today=date(2026, 4, 20))
-    assert s["total"] == 5 and s["by_type"] == {"book": 1, "music": 3, "movie": 1, "game": 0}
+    assert s["total"] == 5 and s["by_type"] == {"book": 1, "music": 3, "movie": 1, "tv": 0, "game": 0}
     assert s["growth"] == [("2026-01", 1), ("2026-02", 1), ("2026-03", 5), ("2026-04", 5)]
     assert s["added_this_year"] == 5 and s["added_this_month"] == 0
     assert s["decades"] == [("1950s", 1), ("1960s", 1), ("1970s", 1), ("1980s", 1)] and s["no_year"] == 1
@@ -3514,7 +3517,7 @@ def test_synopsis_on_the_pages(client):
     assert "<h2>Synopsis</h2>" in page and page.index("<h2>Synopsis</h2>") < page.index("<h2>Notes</h2>")
     assert page.count("A linguist decodes") == 1                # not repeated in the details table
     form = client.get(f"/item/{film}/edit").get_data(as_text=True)
-    assert form.count('name="extra__synopsis"') == 3            # books, movies and games; not music
+    assert form.count('name="extra__synopsis"') == 4            # books, movies, TV and games; not music
     assert "A linguist decodes an alien language.</textarea>" in form
     assert "synopsis" in client.get("/export.csv?type=movie").get_data(as_text=True).splitlines()[0]
     wiki = c.add("game", "Hades", extra={"synopsis": "Escape the underworld.\n\n(Summary from Wikipedia)"})
@@ -3522,3 +3525,208 @@ def test_synopsis_on_the_pages(client):
     assert '<p class="synopsis">Escape the underworld.</p>' in page and "synopsis-credit" in page
     page = client.get("/movies").get_data(as_text=True)
     assert '<option value="notes_to_synopsis">Move notes to synopsis</option>' in page
+
+
+# --------------------------------------------------------------------------- TV
+def test_tv_is_a_media_type_with_its_own_fields(cat):
+    from encyclomedia.catalog import CREATOR_LABEL, EXTRA_FIELDS, MEDIA_TYPES, YEAR_LABEL
+    assert "tv" in MEDIA_TYPES and CREATOR_LABEL["tv"] == "Creator" and YEAR_LABEL["tv"] == "First aired"
+    assert {"network", "aired", "seasons", "episodes", "synopsis", "upc", "composer"} <= set(EXTRA_FIELDS["tv"])
+    item_id = cat.add("tv", "The Office", creator="Greg Daniels", year=2005, genre="Comedy, Sitcom",
+                      format="DVD", extra={"network": "NBC", "seasons": 9, "edition": "The Complete Series"})
+    show = cat.get(item_id)
+    assert show["media_type"] == "tv" and show["extra"]["network"] == "NBC"
+    assert cat.file_under("Greg Daniels", "tv") == "Daniels, Greg"         # creators file by surname
+    assert cat.search("nbc")[0]["id"] == item_id
+    assert cat.list(media_type="tv")[0]["title"] == "The Office"
+    assert "Comedy" in [name for name, _ in __import__("encyclomedia.genre_tree").genre_tree.top_level("tv")]
+    with pytest.raises(sqlite3.IntegrityError):
+        cat.conn.execute("INSERT INTO items (media_type, title) VALUES ('radio', 'x')")
+
+
+def test_old_catalogs_upgrade_to_allow_tv(tmp_path):
+    path = tmp_path / "v6.db"
+    c = Catalog(path)
+    box = c.add("movie", "The Lord of the Rings Trilogy", creator="Peter Jackson", genre="Fantasy")
+    disc = c.add("movie", "The Fellowship of the Ring", creator="Peter Jackson")
+    c.add_part(box, "Blu-ray", label="Disc 1", item_id=disc)
+    c.lend(box, "Chris")
+    col = c.create_collection("Favourites")
+    c.add_to_collection(col, box)
+    # Make it look like a catalog from before TV: the old rule on media_type, no TV genres.
+    c.conn.close()
+    old = sqlite3.connect(path)
+    sql = old.execute("SELECT sql FROM sqlite_master WHERE name = 'items'").fetchone()[0]
+    assert "'tv'" in sql
+    old.executescript(f"""
+        PRAGMA foreign_keys = OFF;
+        BEGIN;
+        {sql.replace("CREATE TABLE items", "CREATE TABLE items_old", 1).replace("'tv', ", "")};
+        INSERT INTO items_old SELECT * FROM items;
+        DROP TABLE items;
+        ALTER TABLE items_old RENAME TO items;
+        DELETE FROM genre_defs WHERE media_type = 'tv';
+        DELETE FROM genre_links WHERE media_type = 'tv';
+        COMMIT;
+        PRAGMA user_version = 6;""")
+    old.close()
+    check = sqlite3.connect(path)
+    with pytest.raises(sqlite3.IntegrityError):   # the old catalog really does refuse TV
+        check.execute("INSERT INTO items (media_type, title) VALUES ('tv', 'x')")
+    check.close()
+
+    upgraded = Catalog(path)
+    assert upgraded.conn.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert upgraded.add("tv", "Severance", creator="Dan Erickson")
+    assert upgraded.get(box)["genres"] == ["Fantasy"] and upgraded.search("fellowship")[0]["id"] == disc
+    assert upgraded.current_loan(box)["borrower"] == "Chris"
+    assert [p["item_id"] for p in upgraded.parts(box)] == [disc]
+    assert upgraded.conn.execute("SELECT COUNT(*) FROM collection_items").fetchone()[0] == 1
+    assert upgraded.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert "Drama" in [g["name"] for g in upgraded.genre_tree("tv")["top"]]   # TV's genre tree is seeded
+    backups = list((tmp_path / "v6_backups").glob("*-before-upgrade.zip"))
+    assert len(backups) == 1                                     # a backup was made first
+    Catalog(path)                                                # opening again changes nothing
+    assert len(list((tmp_path / "v6_backups").glob("*.zip"))) == 1
+
+
+def test_parse_tmdb_tv():
+    d = {"id": 1396, "name": "Breaking Bad", "first_air_date": "2008-01-20", "last_air_date": "2013-09-29",
+         "status": "Ended", "in_production": False, "created_by": [{"name": "Vince Gilligan"}],
+         "networks": [{"name": "AMC"}], "number_of_seasons": 5, "number_of_episodes": 62,
+         "episode_run_time": [47], "genres": [{"name": "Drama"}, {"name": "Crime"}],
+         "overview": "A chemistry teacher...", "poster_path": "/bb.jpg",
+         "credits": {"cast": [{"name": "Bryan Cranston"}, {"name": "Aaron Paul"}],
+                     "crew": [{"job": "Original Music Composer", "name": "Dave Porter"}]},
+         "content_ratings": {"results": [{"iso_3166_1": "DE", "rating": "16"}, {"iso_3166_1": "US", "rating": "TV-MA"}]}}
+    c = metadata.parse_tmdb_tv(d)
+    assert (c["media_type"], c["title"], c["creator"], c["year"]) == ("tv", "Breaking Bad", "Vince Gilligan", 2008)
+    assert c["genre"] == "Drama, Crime" and c["extra"]["synopsis"] == "A chemistry teacher..."
+    e = c["extra"]
+    assert (e["network"], e["aired"], e["seasons"], e["episodes"]) == ("AMC", "2008–2013", 5, 62)
+    assert (e["runtime"], e["rating"], e["composer"]) == ("47 min", "TV-MA", "Dave Porter")
+    assert e["cast"] == "Bryan Cranston, Aaron Paul" and e["cover_url"].endswith("/bb.jpg")
+    running = metadata.parse_tmdb_tv({"name": "Severance", "first_air_date": "2022-02-18",
+                                      "last_air_date": "2025-03-21", "status": "Returning Series"})
+    assert running["extra"]["aired"] == "2022–"
+    assert metadata.aired_span(2004, 2004) == "2004" and metadata.aired_span(None, 2010) is None
+
+
+def test_tv_lookups_use_tmdb_with_a_key(monkeypatch):
+    monkeypatch.setenv("TMDB_API_KEY", "k")
+    calls = []
+
+    def fake_tmdb(path, params=None):
+        calls.append((path, dict(params or {})))
+        if path == "/search/tv":
+            return {"results": [{"id": 1396}]}
+        return {"id": 1396, "name": "Breaking Bad", "first_air_date": "2008-01-20"}
+    monkeypatch.setattr(metadata, "_tmdb", fake_tmdb)
+    assert metadata.source_for("tv") == "TMDB"
+    found = metadata.lookup("tv", "Breaking Bad Season 2")
+    assert calls[0] == ("/search/tv", {"query": "Breaking Bad"})        # the season isn't searched for...
+    assert calls[1][0] == "/tv/1396" and "content_ratings" in calls[1][1]["append_to_response"]
+    assert found[0]["extra"]["edition"] == "Season 2"                   # ...it becomes your copy's edition
+    metadata.lookup("tv", "The Office (2005)")
+    assert ("/search/tv", {"query": "The Office", "first_air_date_year": "2005"}) in calls
+    assert "edition" not in metadata.lookup("tv", "Breaking Bad")[0]["extra"]
+
+
+WD_ENTITIES.update({
+    "Q50": {"id": "Q50", "labels": {"en": {"value": "The Office"}},
+            "descriptions": {"en": {"value": "American mockumentary sitcom television series"}},
+            "claims": {"P31": [_claim(_item("Q5398426"))], "P170": [_claim(_item("Q51"))],
+                       "P449": [_claim(_item("Q52"))], "P161": [_claim(_item("Q53"))],
+                       "P136": [_claim(_item("Q54")), _claim(_item("Q55"))],
+                       "P580": [_claim(_time("2005-03-24"))], "P582": [_claim(_time("2013-05-16"))],
+                       "P2437": [_claim({"snaktype": "value", "datavalue": {"value": {"amount": "+9", "unit": "1"}}})],
+                       "P1113": [_claim({"snaktype": "value", "datavalue": {"value": {"amount": "+201", "unit": "1"}}})],
+                       "P2047": [_claim(_qty(22, "Q7727"))]},
+            "sitelinks": {"enwiki": {"title": "The Office (American TV series)"}}},
+    "Q56": {"id": "Q56", "labels": {"en": {"value": "The Office"}},
+            "descriptions": {"en": {"value": "British television sitcom"}},
+            "claims": {"P31": [_claim(_item("Q99999"))], "P580": [_claim(_time("2001-07-09"))]}, "sitelinks": {}},
+    "Q57": {"id": "Q57", "labels": {"en": {"value": "The Office"}},
+            "descriptions": {"en": {"value": "episode of Parks and Recreation (season 2)"}},
+            "claims": {"P31": [_claim(_item("Q21191270"))]}, "sitelinks": {}},
+})
+WD_LABELS.update({"Q51": "Greg Daniels", "Q52": "NBC", "Q53": "Steve Carell", "Q54": "sitcom",
+                  "Q55": "mockumentary television series"})
+WP_SUMMARIES["The_Office_(American_TV_series)"] = {
+    "title": "The Office (American TV series)", "extract": "The Office is an American mockumentary sitcom.",
+    "originalimage": {"source": "https://upload.wikimedia.org/The_Office_title.jpg"}}
+WD_SEARCH["the office"] = ["Q57", "Q56", "Q50"]
+
+
+def test_tv_looks_up_on_wikipedia_without_a_key(monkeypatch):
+    for name in metadata.KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    metadata.set_keys({})
+    monkeypatch.setattr(metadata, "_http", fake_wikimedia())
+    assert metadata.source_for("tv") == "Wikipedia"
+    shows = metadata.lookup("tv", "The Office (2005)")
+    assert [s["year"] for s in shows] == [2005, 2001]        # not the episode; 2005 first
+    office = shows[0]
+    assert office["title"] == "The Office" and office["creator"] == "Greg Daniels"
+    assert office["genre"] == "Sitcom, Mockumentary"
+    e = office["extra"]
+    assert (e["network"], e["aired"], e["seasons"], e["episodes"], e["runtime"]) == ("NBC", "2005–2013", 9, 201, "22 min")
+    assert e["cast"] == "Steve Carell" and e["synopsis"].endswith("(Summary from Wikipedia)")
+    assert e["cover_url"].endswith("The_Office_title.jpg")
+    assert metadata._title({}, {"title": "The Office (American TV series)"}) == "The Office"
+    assert metadata._title({}, {"title": "Chernobyl (miniseries)"}) == "Chernobyl"
+    assert [f["title"] for f in metadata.lookup("movie", "The Office")] == []   # TV series aren't films
+
+
+@pytest.mark.parametrize("name, title, fmt, edition", [
+    ("The Office: The Complete Series (DVD)", "The Office", "DVD", "The Complete Series"),
+    ("Breaking Bad - Season 2 [Blu-ray]", "Breaking Bad", "Blu-ray", "Season 2"),
+    ("Friends: The Complete Second Season", "Friends", None, "The Complete Second Season"),
+    ("Game of Thrones Seasons 1-3 Blu-ray", "Game of Thrones", "Blu-ray", "Seasons 1–3"),
+    ("Sherlock Series 4 DVD", "Sherlock", "DVD", "Series 4"),
+    ("Planet Earth II (4K UHD)", "Planet Earth II", "4K Blu-ray", None),
+])
+def test_tv_product_names_keep_the_season(name, title, fmt, edition):
+    assert metadata.product_details(name, "tv") == {"title": title, "format": fmt, "platform": None,
+                                                    "edition": edition}
+
+
+def test_tv_barcodes(monkeypatch):
+    for name in metadata.KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    metadata.set_keys({})
+    monkeypatch.setattr(metadata, "product_name", lambda code: {"title": "Breaking Bad: Season 2 (Blu-ray)"})
+    searched = []
+    monkeypatch.setattr(metadata, "wikipedia_search", lambda t, q, limit=5: searched.append((t, q)) or [
+        metadata._candidate(t, q, "Wikipedia")])
+    show = metadata.lookup("tv", "043396350789")[0]
+    assert searched == [("tv", "Breaking Bad")]
+    assert show["extra"]["upc"] == "043396350789" and show["format"] == "Blu-ray"
+    assert show["extra"]["edition"] == "Season 2"
+
+
+def test_tv_on_the_web_pages(cat):
+    app = create_app(cat.db_path)
+    app.testing = True
+    client = app.test_client()
+    home = client.get("/").get_data(as_text=True)
+    assert 'href="/tv"' in home and "books, music, movies, TV and games" in home
+    resp = client.post("/add", data={"media_type": "tv", "title": "Severance", "creator": "Dan Erickson",
+                                     "year": "2022", "format": "Blu-ray", "extra__network": "Apple TV+",
+                                     "extra__seasons": "1", "extra__edition": "Season 1",
+                                     "extra__synopsis": "Office workers whose memories are split."})
+    assert resp.status_code == 302
+    show = Catalog(cat.db_path).search("severance")[0]
+    assert show["extra"]["edition"] == "Season 1" and show["extra"]["network"] == "Apple TV+"
+    page = client.get(f"/item/{show['id']}").get_data(as_text=True)
+    assert "Created by" in page and "Apple TV+" in page and "Office workers whose memories" in page
+    assert "themoviedb.org/search/tv" in page
+    listing = client.get("/tv").get_data(as_text=True)
+    assert "Severance" in listing and "Dune" not in listing and "Add a TV show" in listing
+    form = client.get("/add?type=tv").get_data(as_text=True)
+    assert '> TV</label>' in form and "TV details" in form and "tv: 'upc'" in form
+    assert "Tv" not in re.sub(r"<script.*?</script>", "", form, flags=re.S).replace("TV", "")
+    assert client.get("/stats?type=tv").status_code == 200
+    assert client.get("/genres?type=tv").status_code == 200
+    from encyclomedia.views.common import part_type_guess
+    assert part_type_guess("Season 3 DVD", "movie") == "tv" and part_type_guess("DVD", "tv") == "movie"

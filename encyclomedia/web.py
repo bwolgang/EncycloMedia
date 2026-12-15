@@ -30,6 +30,8 @@ from .views.common import (
     CREDIT_PHRASE,
     ITEM_NOUN,
     LIST_FIELDS,
+    TYPE_NAME,
+    TYPE_PLURAL,
     TYPE_SLUG,
     TYPE_TITLE,
     browse_url,
@@ -53,7 +55,8 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         copy_label=copy_label, placeholder=placeholder, part_type_guess=part_type_guess, TITLE_FIELDS=TITLE_FIELDS,
         CREDIT_PHRASE=CREDIT_PHRASE, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url,
         nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url, genre_key=genre_key,
-        TYPE_SLUG=TYPE_SLUG, TYPE_TITLE=TYPE_TITLE, ITEM_NOUN=ITEM_NOUN, MEDIA_TYPES=MEDIA_TYPES,
+        TYPE_SLUG=TYPE_SLUG, TYPE_TITLE=TYPE_TITLE, ITEM_NOUN=ITEM_NOUN, TYPE_NAME=TYPE_NAME, TYPE_PLURAL=TYPE_PLURAL,
+        MEDIA_TYPES=MEDIA_TYPES,
         EXTRA_FIELDS=EXTRA_FIELDS, COPY_FIELDS=COPY_FIELDS, CREDIT_FIELDS=CREDIT_FIELDS,
         CREATOR_LABEL=CREATOR_LABEL, YEAR_LABEL=YEAR_LABEL, label=label, semantic_on=embedder is not None)
     for bp in BLUEPRINTS:

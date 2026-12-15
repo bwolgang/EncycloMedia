@@ -71,8 +71,8 @@ GOOD TO KNOW
 ------------
   * Looking up details online needs an internet connection, and works for
     everything with no setup: books (Open Library), music (MusicBrainz), and
-    movies and games (Wikipedia). If you'd like more obscure movies or games
-    covered, Settings (top of the page) explains how to add free TMDB and IGDB
+    movies, TV and games (Wikipedia). If you'd like more obscure movies, TV
+    shows or games covered, Settings (top of the page) explains how to add free TMDB and IGDB
     keys. You can always type the details in yourself.
   * Search finds matches by keyword. (The "meaning-based" search in the
     developer version is left out of this app because it's very large.)

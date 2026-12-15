@@ -11,7 +11,7 @@
     color-scheme: light;
     --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1b18; --muted: #6b665d; --line: #e2ddd2;
     --accent: #8a3b12; --accent-ink: #ffffff; --ok: #2f6b3a; --err: #a12a2a;
-    --book: #8a3b12; --music: #2b5d8a; --movie: #6b3a8a; --game: #2f6b3a;
+    --book: #8a3b12; --music: #2b5d8a; --movie: #6b3a8a; --tv: #a3305f; --game: #2f6b3a;
     --chip: #efebe2;
     --add: #2e8b47; --add-hover: #25733a;
     --warn-bg: #fdf6e7; --warn-ink: #7a5208; --warn-line: #c98a1b;
@@ -20,7 +20,7 @@
     color-scheme: dark;
     --bg: #161513; --panel: #201f1c; --ink: #ece8df; --muted: #a39d92; --line: #35322d;
     --accent: #e08a55; --accent-ink: #161513; --ok: #7cc38a; --err: #ec8a8a;
-    --book: #e08a55; --music: #79aee0; --movie: #c39be0; --game: #7cc38a;
+    --book: #e08a55; --music: #79aee0; --movie: #c39be0; --tv: #ec8fb4; --game: #7cc38a;
     --chip: #2b2925;
     --add: #3a9d55; --add-hover: #45b062;
     --warn-bg: #2e2617; --warn-ink: #e8c27a; --warn-line: #8a6a2f;
@@ -97,7 +97,7 @@
   .pill { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px;
           padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; }
   .t-book { color: var(--book); } .t-music { color: var(--music); }
-  .t-movie { color: var(--movie); } .t-game { color: var(--game); }
+  .t-movie { color: var(--movie); } .t-tv { color: var(--tv); } .t-game { color: var(--game); }
   .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 1.6;
           padding: 0 9px; border-radius: 999px; background: var(--chip); color: var(--ink);
           border: 1px solid var(--line); text-decoration: none; }
@@ -143,7 +143,7 @@
         <a href="{{ url_for('collections.collections_page') }}" class="{{ 'current' if here in ('collections.collections_page', 'collections.collection_page') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Collections</a>
         <hr>
         <a href="{{ url_for('data.export_csv', type=tab) if tab in TYPE_SLUG else url_for('data.export_csv') }}"
-           title="Download {{ 'your ' ~ TYPE_TITLE[tab]|lower if tab in TYPE_SLUG else 'your whole catalog' }} as a spreadsheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>Export CSV{{ ' (' ~ TYPE_TITLE[tab] ~ ')' if tab in TYPE_SLUG }}</a>
+           title="Download {{ 'your ' ~ TYPE_PLURAL[tab] if tab in TYPE_SLUG else 'your whole catalog' }} as a spreadsheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>Export CSV{{ ' (' ~ TYPE_TITLE[tab] ~ ')' if tab in TYPE_SLUG }}</a>
         <a href="{{ url_for('backups.backups_page') }}" class="{{ 'current' if here == 'backups.backups_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M3 4h18v3H3zM10 11h4"/></svg>Backups</a>
         <a href="{{ url_for('settings.settings_page') }}" class="{{ 'current' if here == 'settings.settings_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
         <hr>

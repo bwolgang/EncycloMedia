@@ -134,11 +134,11 @@
 </div>
 
 {% if not s.total %}
-  <div class="panel"><p class="none">Nothing to count yet. Add some {{ (TYPE_TITLE[t]|lower) if t else 'items' }} and come back.</p></div>
+  <div class="panel"><p class="none">Nothing to count yet. Add some {{ TYPE_PLURAL[t] if t else 'items' }} and come back.</p></div>
 {% else %}
 
 <section class="panel">
-  <h2>How your {{ 'collection' if not t else (TYPE_TITLE[t]|lower ~ (' collection' if t == 'music' else '')) }} has grown</h2>
+  <h2>How your {{ 'collection' if not t else ('TV collection' if t == 'tv' else TYPE_PLURAL[t] ~ (' collection' if t == 'music' else '')) }} has grown</h2>
   <p class="sub">{{ TYPE_TITLE[t] if t else 'Items' }} in the catalog at the end of each month, by the date they were added.</p>
   {% if growth %}
   {% for g, size in ((growth, 'wide'), (growth_narrow, 'narrow')) %}
@@ -252,7 +252,7 @@
       const p = pts.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
       cross.setAttribute('x1', p.x); cross.setAttribute('x2', p.x); cross.setAttribute('visibility', 'visible');
       dot.setAttribute('cx', p.x); dot.setAttribute('cy', p.y); dot.setAttribute('visibility', 'visible');
-      show(`${p.n.toLocaleString()} {{ (TYPE_TITLE[t]|lower) if t else 'items' }}`, `End of ${p.label}`,
+      show(`${p.n.toLocaleString()} {{ TYPE_PLURAL[t] if t else 'items' }}`, `End of ${p.label}`,
            m.e + p.x * m.a, m.f + p.y * m.d);
     });
     svg.addEventListener('pointerleave', () => { hide(); cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });

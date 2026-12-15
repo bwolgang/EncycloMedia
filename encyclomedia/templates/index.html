@@ -176,7 +176,7 @@
         {{ total }} {{ ITEM_NOUN[t] }}{{ '' if total == 1 else 's' }}
         {% if genre_options %} · {{ genre_options|length }} genre{{ '' if genre_options|length == 1 else 's' }}{% endif %}
       {% else %}
-        {{ total }} item{{ '' if total == 1 else 's' }} across books, music, movies and games
+        {{ total }} item{{ '' if total == 1 else 's' }} across books, music, movies, TV and games
       {% endif %}
     </div>
   </div>
@@ -196,7 +196,7 @@
 
 <form class="search" method="get" action="{{ browse_url({'type': t}) }}" id="searchForm">
   <input name="q" value="{{ q }}" autofocus
-         placeholder="{{ 'Search ' ~ TYPE_TITLE[t]|lower ~ ': titles, people, genres, tags, notes…' if t else 'Search titles, people, genres, tags, notes…' }}">
+         placeholder="{{ 'Search ' ~ TYPE_PLURAL[t] ~ ': titles, people, genres, tags, notes…' if t else 'Search titles, people, genres, tags, notes…' }}">
   {% if not t %}
   <select name="type" aria-label="Media type"
           onchange="this.form.querySelectorAll('[name=genre]').forEach(e => e.disabled = true); this.form.submit()">
@@ -309,7 +309,7 @@
 {% elif not items %}
   <div class="empty">
     {% if t %}
-      <p>No {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] ~ 's' }} in your catalog yet.</p>
+      <p>No {{ TYPE_PLURAL[t] if t == 'music' else ITEM_NOUN[t] ~ 's' }} in your catalog yet.</p>
       <a class="btn primary" href="{{ url_for('items.add', type=t) }}">Add {{ 'an album' if t == 'music' else 'a ' ~ ITEM_NOUN[t] }}</a>
     {% else %}
       <p>Nothing here yet. Add an item, or import a CSV below.</p>
@@ -332,7 +332,7 @@
         onerror="this.closest('.art').classList.add('broken'); this.remove()">{% endif %}
       <div class="ph ph-{{ placeholder(it).n }}" aria-hidden="true"><b>{{ it.title }}</b>{% if it.creator %}<span>{{ it.creator }}</span>{% endif %}</div>
       <div class="badges">
-        {% if not t %}<span class="badge type t-{{ it.media_type }}">{{ it.media_type }}</span>{% endif %}
+        {% if not t %}<span class="badge type t-{{ it.media_type }}">{{ TYPE_NAME[it.media_type] }}</span>{% endif %}
         {% if it.copies %}<span class="badge">{{ it.copies|length }} copies</span>{% endif %}
         {% if st %}<span class="badge">Set · {{ st.parts }}</span>{% endif %}
         {% if out_n %}<span class="badge loan">On loan{{ ' (' ~ out_n ~ ')' if it.copies and out_n > 1 }}</span>{% endif %}

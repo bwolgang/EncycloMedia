@@ -1,6 +1,6 @@
 # EncycloMedia
 
-Catalog your books, music, movies and games, and find anything in it with ranked search.
+Catalog your books, music, movies, TV and games, and find anything in it with ranked search.
 
 ## Setup
 
@@ -105,6 +105,7 @@ The tabs along the top switch between **All** and a page for each media type:
 | Books | `/books` |
 | Music | `/music` |
 | Movies | `/movies` |
+| TV | `/tv` |
 | Games | `/games` |
 
 - Each tab shows how many items it holds.
@@ -148,7 +149,7 @@ The tabs along the top switch between **All** and a page for each media type:
 ### Collections
 Your own lists of items from across your catalog, such as "Ben's Top Tens". The **Collections** page (☰ menu,
 `/collections`) shows each collection with its covers and counts, plus a form to create a new one.
-- **A collection's page** groups its items into Books, Music, Movies and Games and **ranks each group** (1, 2, 3…).
+- **A collection's page** groups its items into Books, Music, Movies, TV and Games and **ranks each group** (1, 2, 3…).
   Use ↑ ↓ to reorder within a group and ✕ to take an item out. The item stays in your catalog.
 - **Adding items:** use **Add to this collection** on the collection's page (search, or pick a media type to
   browse), or the **Collections** section on any item's details page (pick a collection, or name a new one).
@@ -319,6 +320,7 @@ Each media type has its own credit fields. The main credit is shown first:
 |---|---|---|
 | book | Author | Illustrator (for comics and graphic novels) |
 | movie | Director | Composer (of the score) |
+| tv | Creator | Composer (of the score) |
 | music | Artist | Performers (featured performers), Record label |
 | game | Game studio | Game designer |
 
@@ -327,7 +329,7 @@ Each media type has its own credit fields. The main credit is shown first:
 - The details page shows a **Credits** section. Clicking a person lists everything in your catalog that
   credits them. People are also searchable, and a shared composer, performer or designer counts toward
   **More like this**.
-- Auto-fill fills in a movie's composer from TMDB, and an album's featured performers ("feat.") and record
+- Auto-fill fills in a movie's or TV show's composer from TMDB, and an album's featured performers ("feat.") and record
   label from MusicBrainz.
 - Earlier versions labelled games' main credit "Developer"; those studio names now show as **Game studio**.
 
@@ -339,6 +341,8 @@ stored as JSON and included in search:
 - **music**: performers, label (record label), barcode, catalog_number, country (of that pressing), edition_year,
   tracklist, discs, discogs_id (your pressing on Discogs)
 - **movie**: composer, upc, runtime, rating, cast, synopsis
+- **tv**: composer, network, aired (e.g. `2008–2013`, or `2022–` while it's still running), seasons, episodes,
+  runtime (of an episode), rating, cast, upc, synopsis
 - **game**: designer, platform, publisher, players, barcode, synopsis
 
 `year` is always the **original** release: when the book was first published or the album first
@@ -347,6 +351,17 @@ printing of a 1937 novel or a 2019 vinyl reissue. An ISBN or barcode lookup fill
 
 All four also have `cover_url`. To add a field, add its name to `EXTRA_FIELDS` in `catalog.py`.
 The form, CSV import/export and search pick it up automatically.
+
+### TV
+A TV entry is a show as you own it. **Year** is when the show first aired, and **Creator** is who created it
+(filed by surname, like authors and directors).
+
+- **Which seasons you have** goes in **Edition** under Your copy: "The Complete Series", "Season 2",
+  "Seasons 1–3". Auto-fill and barcode scans fill it in when the title or box says so.
+- **Several seasons in separate boxes:** add each one as a copy (**Add another copy**, with its own Edition),
+  so they can share one card (View → Group copies on one card), or make the show a set and add each season as a part.
+- **Upgrading from 2.8 or earlier:** the first time 2.9 opens your catalog it makes room for TV. Your catalog
+  is backed up first (shown on the Backups page as "Before an upgrade"), and nothing else changes.
 
 ### Your copy: edition, location, origin, condition
 Every item, of any type, has four fields describing your physical copy:
@@ -416,7 +431,7 @@ Laid out like a record-shop guide: each **overarching genre** gets a card with a
 stack of covers from your collection and a **Show N subgenres** button. **Uncategorized** genres sit in a
 grid at the bottom.
 
-- **One tree per media type.** Tabs switch between Books, Music, Movies and Games. Each type starts with
+- **One tree per media type.** Tabs switch between Books, Music, Movies, TV and Games. Each type starts with
   its standard overarching genres (Rock, Jazz, Hip Hop… for music; Science Fiction, Mystery & Crime… for
   books; and so on), each with a description. The descriptions were written for EncycloMedia.
 - **Automatic filing.** When an item brings in a genre the tree hasn't seen, it's filed for you:
@@ -455,6 +470,7 @@ Every media type works without any setup:
 | book | Open Library | ISBN or title |
 | music | MusicBrainz | barcode or title |
 | movie | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)`, or barcode (see Scanning barcodes) |
+| tv | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` or `Title Season 2`, or barcode |
 | game | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)`, or barcode |
 
 - **Scanning barcodes:** **Scan a barcode** in the auto-fill panel opens your camera. Hold the barcode inside
@@ -462,12 +478,16 @@ Every media type works without any setup:
   and is looked up, and if there's exactly one match the form fills itself in.
   - **Books:** the barcode on the back of a book is its ISBN (starting 978 or 979), so scanning one switches the
     form to Book whatever was selected.
-  - **Movies and games** (and albums MusicBrainz doesn't know by barcode): there's no free barcode database for
+  - **Movies, TV and games** (and albums MusicBrainz doesn't know by barcode): there's no free barcode database for
     these, so the code is looked up on [UPCitemdb](https://www.upcitemdb.com/), which gives a product name like
     "Dune (Blu-ray + Digital)". Format words and platforms are trimmed off, and the rest ("Dune") is searched as
     a title. The format (Blu-ray) or platform (Nintendo Switch) found in the name is filled in too. UPCitemdb's
     free lookup allows about 100 a day. If its product name doesn't find a match, it's put in the search box for
     you to adjust.
+  - **TV box sets:** the part of the show in the box is kept as your copy's **Edition**, and the show itself is
+    looked up: "Breaking Bad: Season 2 (Blu-ray)" finds Breaking Bad, with Edition "Season 2" and format
+    Blu-ray. "The Complete Series", "Seasons 1–3", "The Complete Second Season" and British "Series 4" work too,
+    and so does typing a season after the title in the search box.
   - **Cataloging a shelf:** after a scan, tick **Scan the next one after saving**. Saving then takes you straight
     back to the add form with the camera open, ready for the next item. If you already own the item, the duplicate
     warning tells you.
@@ -498,17 +518,20 @@ Every media type works without any setup:
   - MusicBrainz allows about one request per second per computer, and refuses more with "503". EncycloMedia
     queues its requests one at a time, waits and retries if refused, and remembers recent answers for 10
     minutes. If MusicBrainz is busy anyway, you'll see a message asking you to try again in a few seconds.
-- **Movies and games from Wikipedia** come with:
+- **Movies, TV shows and games from Wikipedia** come with:
   - title, year, genres and a short summary for **Synopsis** (credited "Summary from Wikipedia");
   - the poster or cover art from the Wikipedia article;
   - for movies: director, composer, cast (first six), runtime and US rating;
+  - for TV: creator, network, the years it aired, number of seasons and episodes, episode length, composer
+    and cast;
   - for games: game studio, game designer, publisher and platforms.
 
-  Wikidata is searched first, keeping only films (or only video games), so "Dune" finds the films rather than
-  the novel. `Dune (2021)` puts the 2021 film first.
+  Wikidata is searched first, keeping only films (or only TV series, or only video games), so "Dune" finds the
+  films rather than the novel, and "The Office" finds the shows rather than their episodes. `Dune (2021)` puts
+  the 2021 film first; `The Office (2005)` puts the show that began in 2005 first.
 - **Optional keys** on the **Settings** page (☰ menu) switch to specialist databases that also cover
   smaller releases:
-  - **TMDB** for movies: a free key from themoviedb.org → Settings → API;
+  - **TMDB** for movies and TV (one key does both): a free key from themoviedb.org → Settings → API;
   - **IGDB** for games: a free Twitch app from dev.twitch.tv/console, giving a Client ID and Client Secret.
 
   Keys are saved in your catalog, never shown again on the page, and also used by the command line. The
@@ -519,7 +542,6 @@ Every media type works without any setup:
 - Optional: set `ENCYCLOMEDIA_CONTACT` to your email or URL. MusicBrainz and Wikimedia ask apps to identify
   themselves, and EncycloMedia already sends its name, version and GitHub address.
 
-Movies and games can't be looked up by barcode because there's no free UPC database for them.
 
 #### Subtitles
 Books have a **Subtitle** field right under Title in the form, e.g. *Developing and Maintaining Practical
@@ -533,14 +555,14 @@ subtitle, so a book is looked up for one only once: after that, a blank subtitle
 "needs details" list. Changing its ISBN gets it looked up again.
 
 ### Synopsis
-Books, movies and games have a **Synopsis** field for what the work is about, so **Notes** stays yours (who
+Books, movies, TV shows and games have a **Synopsis** field for what the work is about, so **Notes** stays yours (who
 gave it to you, a signed copy, memories). On the item's page, the synopsis sits near the top, above the credits.
 
 - **Auto-fill fills it in** and never touches Notes:
   - books: the description from Open Library. It's often kept on the book in general (its "work") rather than
     on your edition, so EncycloMedia looks there too, and tidies away Open Library's link markup and footers.
     For a title search, it's fetched for the book you pick;
-  - movies and games: the summary from Wikipedia (credited "Summary from Wikipedia" in small print), or the
+  - movies, TV and games: the summary from Wikipedia (credited "Summary from Wikipedia" in small print), or the
     overview from TMDB or IGDB when you've added their keys.
 - **Fill in from ISBNs** (and importing a CSV) fills in a blank synopsis too. Open Library has none for some
   books, so a book is only looked up for one once, like the subtitle.

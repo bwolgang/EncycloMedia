@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "encyclomedia"
 dynamic = ["version"]
-description = "Catalog your books, music, movies and games, and find anything in it with ranked search."
+description = "Catalog your books, music, movies, TV and games, and find anything in it with ranked search."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["flask>=3.1", "pillow>=10.0", "certifi"]

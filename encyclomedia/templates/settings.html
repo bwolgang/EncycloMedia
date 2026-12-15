@@ -109,12 +109,12 @@
 
 <section class="panel">
   <h2>Optional lookup keys</h2>
-  <p>Wikipedia covers most well-known movies and games. TMDB and IGDB are specialist databases that also cover
+  <p>Wikipedia covers most well-known movies, TV shows and games. TMDB and IGDB are specialist databases that also cover
     smaller releases and usually have better posters and box art. Both are free for personal use, but each person
     needs their own key. Keys are saved only in your catalog on this computer.</p>
   <form method="post" class="keys" autocomplete="off">
     <div class="key">
-      <h3>TMDB, for movies
+      <h3>TMDB, for movies and TV
         {% if saved.TMDB_API_KEY %}<span class="state">✓ Key saved</span>
         {% elif from_env.TMDB_API_KEY %}<span class="state">✓ Set by environment variable</span>
         {% else %}<span class="state off">Not set: using Wikipedia</span>{% endif %}</h3>
@@ -163,12 +163,12 @@
   <ul>
     <li><b>Open Library</b> (books), from the Internet Archive</li>
     <li><b>MusicBrainz</b> and the <b>Cover Art Archive</b> (music)</li>
-    <li><b>Wikidata</b> and <b>Wikipedia</b> (movies and games). Wikidata's facts are CC0, and summaries copied into
-      an item's notes are marked "Summary from Wikipedia" (CC BY-SA).</li>
-    <li><b>TMDB</b> (movies) and <b>IGDB</b> (games), when you've added keys above</li>
+    <li><b>Wikidata</b> and <b>Wikipedia</b> (movies, TV and games). Wikidata's facts are CC0, and summaries copied into
+      an item's synopsis are marked "Summary from Wikipedia" (CC BY-SA).</li>
+    <li><b>TMDB</b> (movies and TV) and <b>IGDB</b> (games), when you've added keys above</li>
     <li><b>Discogs</b> (record pressings), when you've added a token above. Data provided by
       <a href="https://www.discogs.com/" target="_blank" rel="noopener">Discogs</a>.</li>
-    <li><b>UPCitemdb</b> (product names for scanned movie, game and album barcodes)</li>
+    <li><b>UPCitemdb</b> (product names for scanned movie, TV, game and album barcodes)</li>
   </ul>
   <p class="notice">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
 </section>

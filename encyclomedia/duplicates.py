@@ -3,7 +3,7 @@ Spotting items that are already in the catalog.
 
 Two items are treated as the same when they are the same media type and:
 
-  * they have the same ISBN (books) or barcode/UPC (music, movies, games). An
+  * they have the same ISBN (books) or barcode/UPC (music, movies, TV, games). An
     ISBN-10 and its ISBN-13 count as the same, as do barcodes with or without
     leading zeros; or
   * there's no code to compare, and the title and creator match, ignoring case,

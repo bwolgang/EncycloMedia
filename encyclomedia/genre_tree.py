@@ -124,6 +124,30 @@ TOP = {
         ("Western", "Films set on the American frontier: outlaws, lawmen, settlers and wide-open "
          "country.", ()),
     ],
+    "tv": [
+        ("Action", "Shows driven by physical spectacle: fights, chases and danger.", ("Action & Adventure",)),
+        ("Animation", "Shows made from drawings, models or computer graphics, for children or adults.",
+         ("Animated", "Cartoon", "Cartoons")),
+        ("Comedy", "Shows made to make you laugh: sitcoms, sketch shows and comic dramas.", ("Comedic",)),
+        ("Crime", "Detectives, police, lawyers and criminals, on both sides of the law.", ("Police",)),
+        ("Documentary", "Non-fiction series about real people, places and events.", ("Docuseries", "Factual")),
+        ("Drama", "Character-driven stories of serious, emotional conflict, told over many episodes.", ()),
+        ("Fantasy", "Shows of magic, myth and invented worlds.", ()),
+        ("Horror", "Shows made to frighten, disturb and unsettle.", ()),
+        ("Kids", "Shows made for children and families.", ("Children's", "Children", "Family", "Kids & Family")),
+        ("Mystery", "Puzzles and secrets unravelled episode by episode.", ()),
+        ("Reality", "Unscripted shows about real people: competitions, makeovers and life on camera.",
+         ("Reality TV", "Reality television")),
+        ("Romance", "Shows centred on love stories.", ("Romantic",)),
+        ("Science Fiction", "Shows built on speculative science and technology: space, the future, aliens, "
+         "robots and time.", ("Sci-fi", "SF", "Sci-Fi & Fantasy")),
+        ("Talk & Variety", "Talk shows, late-night, sketch and variety shows, and game shows.",
+         ("Talk", "Talk show", "Variety", "News")),
+        ("Thriller", "Shows of suspense, tension and danger that keep you watching.", ("Suspense",)),
+        ("War", "Shows about armed conflict and politics, on the battlefield and behind closed doors.",
+         ("War & Politics", "Military")),
+        ("Western", "Shows set on the American frontier.", ()),
+    ],
     "game": [
         ("Action", "Games of reflexes and timing in which you fight, dodge and react in real time.", ()),
         ("Action-Adventure", "Combat mixed with exploration, puzzles and a story told across a large "
@@ -688,6 +712,39 @@ SUB = {
         ("Revisionist western", ("Western",), "Westerns that question the genre's myths."),
         ("Jukebox musical", ("Musical",), "A musical built from existing popular songs."),
     ],
+    "tv": [
+        ("Sitcom", ("Comedy",), "Situation comedy: the same characters in a familiar setting, week after week."),
+        ("Sketch comedy", ("Comedy", "Talk & Variety"), "Short comic scenes, usually by a regular troupe."),
+        ("Comedy drama", ("Comedy", "Drama"), "Funny and serious in equal measure."),
+        ("Mockumentary", ("Comedy", "Documentary"), "Fiction filmed as if it were a documentary."),
+        ("Animated sitcom", ("Animation", "Comedy"), "Sitcoms in animation, often for adults."),
+        ("Anime", ("Animation",), "Japanese animated series."),
+        ("Adult animation", ("Animation",), "Animated shows made for grown-up audiences."),
+        ("Police procedural", ("Crime",), "Following the police step by step through investigations."),
+        ("Legal drama", ("Drama", "Crime"), "Lawyers, courtrooms and cases."),
+        ("True crime", ("Crime", "Documentary"), "Real crimes, investigated on screen."),
+        ("Medical drama", ("Drama",), "Doctors, nurses and the life-and-death decisions of a hospital."),
+        ("Period drama", ("Drama",), "Stories set in an earlier era, often in grand costumes."),
+        ("Political drama", ("Drama", "War"), "Power, politics and the people who chase it."),
+        ("Teen drama", ("Drama",), "Growing up: school, friendship, love and family."),
+        ("Soap opera", ("Drama", "Romance"), "Long-running, many-stranded stories of everyday lives."),
+        ("Miniseries", ("Drama",), "A complete story told in a single, limited run."),
+        ("Anthology", ("Drama",), "A new story, and often a new cast, each episode or season."),
+        ("Supernatural", ("Fantasy", "Horror"), "Ghosts, demons and the unexplained in the everyday world."),
+        ("Space opera", ("Science Fiction",), "Adventures across the stars, often on a grand scale."),
+        ("Cyberpunk", ("Science Fiction",), "High tech, low life: hackers, corporations and neon cities."),
+        ("Dystopian", ("Science Fiction",), "Societies gone badly wrong."),
+        ("Nature documentary", ("Documentary",), "The natural world and the creatures in it."),
+        ("Docudrama", ("Documentary", "Drama"), "Real events, dramatised."),
+        ("Game show", ("Talk & Variety", "Reality"), "Contestants playing for prizes."),
+        ("Talk show", ("Talk & Variety",), "Hosts, guests and conversation."),
+        ("Late-night", ("Talk & Variety", "Comedy"), "Late-evening talk and comedy shows."),
+        ("Reality competition", ("Reality",), "Contestants competing, eliminated week by week."),
+        ("Cooking", ("Reality",), "Cooking shows and competitions."),
+        ("Spy", ("Thriller", "Action"), "Espionage, secret agents and double lives."),
+        ("Psychological thriller", ("Thriller",), "Suspense built inside the characters' minds."),
+        ("Preschool", ("Kids",), "Shows for the youngest viewers."),
+    ],
     "game": [
         ("Hack and slash", ("Action",), "Melee combat against waves of enemies."),
         ("Beat 'em up", ("Action", "Fighting"), "Brawling your way through crowds of enemies."),
@@ -750,7 +807,8 @@ SUB = {
 
 
 # Overarching genres added after the first release, so older catalogs get them too.
-ADDED_TOP = {5: [("book", "Adventure"), ("book", "Nonfiction")]}
+ADDED_TOP = {5: [("book", "Adventure"), ("book", "Nonfiction")],
+             7: [("tv", name) for name, _, _ in TOP["tv"]]}   # the TV media type
 
 # Words that don't change a genre's meaning when filing it: "African Folk Music" is
 # filed like "African Folk", "Rock 'N' Roll" like "Rock and roll".

@@ -181,7 +181,7 @@
         {% for r in results %}
         <li>
           <div><b>{{ r.title }}</b>
-            <div class="sub"><span class="t-{{ r.media_type }}">{{ r.media_type }}</span>{% if item_summary(r) %} · {{ item_summary(r) }}{% endif %}</div></div>
+            <div class="sub"><span class="t-{{ r.media_type }}">{{ TYPE_NAME[r.media_type] }}</span>{% if item_summary(r) %} · {{ item_summary(r) }}{% endif %}</div></div>
           {% if r.id in in_it %}<span class="have">✓ In it</span>
           {% else %}
           <form method="post" action="{{ url_for('collections.collection_add', collection_id=col.id) }}">

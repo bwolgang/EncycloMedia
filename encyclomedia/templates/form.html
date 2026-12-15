@@ -119,7 +119,7 @@
     <input type="hidden" name="allow_duplicate" value="1" id="allowDuplicate" {{ 'disabled' if not duplicates }}>
     <div class="typepick">
       {% for t in MEDIA_TYPES %}
-        <label class="t-{{ t }}"><input type="radio" name="media_type" value="{{ t }}" {{ 'checked' if item.media_type == t }}> {{ t|capitalize }}</label>
+        <label class="t-{{ t }}"><input type="radio" name="media_type" value="{{ t }}" {{ 'checked' if item.media_type == t }}> {{ TYPE_NAME[t] }}</label>
       {% endfor %}
     </div>
 
@@ -180,7 +180,7 @@
 
     {% for t in MEDIA_TYPES %}
     <fieldset class="extra" data-type="{{ t }}" style="border:0;padding:0;margin:0">
-      <h2>{{ t|capitalize }} details</h2>
+      <h2>{{ TYPE_NAME[t] }} details</h2>
       <div class="grid">
         {% for f in EXTRA_FIELDS[t] if f != 'cover_url' and f not in CREDIT_FIELDS[t] and f not in TITLE_FIELDS[t] %}
           {% set val = item.extra.get(f, '') if item.media_type == t else '' %}
@@ -264,7 +264,7 @@
 
 <div class="panel autofill">
   {% set lt = item.media_type if item.media_type in MEDIA_TYPES else 'book' %}
-  <b>Auto-fill {{ '' }}<span id="lookupWhat">{{ TYPE_TITLE[lt]|lower if lt == 'music' else ITEM_NOUN[lt] ~ 's' }}</span>
+  <b>Auto-fill {{ '' }}<span id="lookupWhat">{{ TYPE_PLURAL[lt] if lt == 'music' else ITEM_NOUN[lt] ~ 's' }}</span>
     from <span id="lookupSource">{{ lookup_sources[lt] }}</span></b>
   <p class="muted" style="font-size:13px;margin:4px 0 10px" id="lookupHint">Searches for the media type selected at
     the top of the form. Type a title, then pick a match.</p>
@@ -293,6 +293,7 @@ const EDITION_HINT = {
   book: "First edition, Paperback reprint, Signed limited edition…",
   music: "Original pressing, 2019 remaster, Deluxe edition…",
   movie: "Director's cut, Criterion Collection, Steelbook…",
+  tv: "The Complete Series, Season 2, Seasons 1–3…",
   game: "Standard, Collector's edition, Game of the Year…"};
 const GENRES_BY_TYPE = {{ genres_by_type|tojson }};
 const form = document.getElementById('itemForm');
@@ -300,11 +301,12 @@ const currentType = () => form.querySelector('input[name=media_type]:checked')?.
 
 // Where auto-fill looks for each media type, and what it can search by.
 const LOOKUP_SOURCES = {{ lookup_sources|tojson }};
-const LOOKUP_WHAT = {book: 'books', music: 'music', movie: 'movies', game: 'games'};
+const LOOKUP_WHAT = {book: 'books', music: 'music', movie: 'movies', tv: 'TV shows', game: 'games'};
 const LOOKUP_BY = {
   book: ['Title or ISBN', 'Type a title or an ISBN, then pick a match.'],
   music: ['Title or barcode', 'Type an album title (add the artist to narrow it down) or a barcode, then pick a match.'],
   movie: ['Title, e.g. Dune (2021)', 'Type a title (add the year in brackets to narrow it down), or scan the barcode, then pick a match.'],
+  tv: ['Title, e.g. Severance', 'Type a show’s title (add the year it began in brackets to narrow it down; a season such as “Season 2” is kept as the edition), or scan the barcode, then pick a match.'],
   game: ['Title, e.g. Fallout 4', 'Type a title or scan the barcode, then pick a match.'],
 };
 let lastLookupType = null;   // the media type of the results on screen, if any
@@ -452,7 +454,7 @@ document.getElementById('lookupBtn').addEventListener('click', lookup);
 
 // ---- barcode scanning -----------------------------------------------------------
 // Which field holds each media type's barcode.
-const BARCODE_FIELD = {book: 'isbn', music: 'barcode', movie: 'upc', game: 'barcode'};
+const BARCODE_FIELD = {book: 'isbn', music: 'barcode', movie: 'upc', tv: 'upc', game: 'barcode'};
 let scannedCode = null;   // the code a scan put in the search box, until it's changed
 
 function setType(t) {
@@ -556,7 +558,8 @@ function fill(c) {
   if (c.genre) { genres = []; addGenres(c.genre); }
   if (c.creator) { fileUnder.value = c.creator_sort || ''; refreshFileUnder(false); }
   for (const [k, v] of Object.entries(c.extra || {})) {
-    const el = form.querySelector(`fieldset[data-type="${c.media_type}"] [name="extra__${k}"]`);
+    const el = form.querySelector(`fieldset[data-type="${c.media_type}"] [name="extra__${k}"]`)
+      || (k === 'edition' ? form.elements['extra__edition'] : null);   // a TV box's season, from its name
     if (el) el.value = v;
   }
   if (c.extra && c.extra.cover_url && !coverFile.files.length) setCoverUrl(c.extra.cover_url);

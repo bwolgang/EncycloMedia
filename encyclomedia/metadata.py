@@ -4,10 +4,12 @@ Auto-fill item details from free online databases.
     book   Open Library   by ISBN or title          no key needed
     music  MusicBrainz    by barcode or title       no key needed (1 request/second limit)
     pressings     Discogs     by artist + title, barcode or catalog number   free personal token needed
-    barcodes for movies, games (and albums MusicBrainz lacks): UPCitemdb gives the product name,
+    barcodes for movies, TV, games (and albums MusicBrainz lacks): UPCitemdb gives the product name,
            which is then searched as a title (no key; about 100 lookups a day)
     movie  Wikipedia      by title                  no key needed (Wikidata + Wikipedia)
            TMDB           by title                  instead, when a free TMDB key is set
+    tv     Wikipedia      by title                  no key needed (Wikidata + Wikipedia)
+           TMDB           by title                  instead, with the same TMDB key
     game   Wikipedia      by title                  no key needed (Wikidata + Wikipedia)
            IGDB           by title                  instead, when a free Twitch app is set up
 
@@ -60,7 +62,7 @@ def get_key(name) -> str:
 
 def source_for(media_type) -> str:
     """Which service a title lookup for this media type uses right now."""
-    if media_type == "movie":
+    if media_type in ("movie", "tv"):
         return "TMDB" if get_key("TMDB_API_KEY") else "Wikipedia"
     if media_type == "game":
         return "IGDB" if get_key("IGDB_CLIENT_ID") and get_key("IGDB_CLIENT_SECRET") else "Wikipedia"
@@ -568,6 +570,54 @@ def movie_search(query: str, limit=5) -> list[dict]:
             for h in hits]
 
 
+def _tmdb_composers(credits: dict) -> str | None:
+    names = [c["name"] for c in credits.get("crew", []) if c.get("job") in ("Original Music Composer", "Music", "Composer")]
+    return ", ".join(dict.fromkeys(names)) or None
+
+
+def aired_span(start, end, ongoing=False) -> str | None:
+    """'2008–2013', '2019–' (still running, or no end recorded) or '2004' (one year)."""
+    if not start:
+        return None
+    if ongoing or not end:
+        return f"{start}–"
+    return str(start) if end == start else f"{start}–{end}"
+
+
+def parse_tmdb_tv(d: dict) -> dict:
+    credits = d.get("credits") or {}
+    rating = next((r.get("rating") for r in (d.get("content_ratings") or {}).get("results", [])
+                   if r.get("iso_3166_1") == "US" and r.get("rating")), None)
+    start, end = _year(d.get("first_air_date")), _year(d.get("last_air_date"))
+    ongoing = bool(d.get("in_production")) or d.get("status") in ("Returning Series", "In Production", "Planned")
+    runtime = next((n for n in d.get("episode_run_time") or [] if n), None)
+    return _candidate(
+        "tv", d.get("name"), "TMDB",
+        creator=", ".join(c["name"] for c in d.get("created_by") or [] if c.get("name")) or None,
+        year=start,
+        genre=", ".join(g["name"] for g in d.get("genres", [])) or None,
+        extra={"synopsis": d.get("overview") or None,
+               "composer": _tmdb_composers(credits),
+               "network": ", ".join(n["name"] for n in d.get("networks") or [] if n.get("name")) or None,
+               "aired": aired_span(start, end, ongoing),
+               "seasons": d.get("number_of_seasons") or None, "episodes": d.get("number_of_episodes") or None,
+               "runtime": f"{runtime} min" if runtime else None, "rating": rating,
+               "cast": ", ".join(c["name"] for c in credits.get("cast", [])[:6]) or None,
+               "tmdb_id": d.get("id"),
+               "cover_url": f"https://image.tmdb.org/t/p/w342{d['poster_path']}" if d.get("poster_path") else None},
+    )
+
+
+def tv_search(query: str, limit=5) -> list[dict]:
+    year = None
+    m = re.search(r"\((\d{4})\)\s*$", query)   # allow "The Office (2005)"
+    if m:
+        year, query = m.group(1), query[:m.start()].strip()
+    params = {"query": query, **({"first_air_date_year": year} if year else {})}
+    hits = _tmdb("/search/tv", params).get("results", [])[:limit]
+    return [parse_tmdb_tv(_tmdb(f"/tv/{h['id']}", {"append_to_response": "credits,content_ratings"})) for h in hits]
+
+
 # --------------------------------------------------------------------------- games
 IGDB = "https://api.igdb.com/v4"
 _igdb_token = {"value": None, "expires": 0.0}
@@ -614,7 +664,7 @@ def game_search(query: str, limit=5) -> list[dict]:
     return [parse_igdb_game(g) for g in data]
 
 
-# --------------------------------------------------------------------------- Wikipedia (movies, games)
+# --------------------------------------------------------------------------- Wikipedia (movies, TV, games)
 # No key needed. Wikidata (structured facts: director, cast, developer, platforms...) finds
 # the film or game; its English Wikipedia article supplies a short summary and the poster
 # or cover art. Wikidata's data is CC0; the Wikipedia summary is credited in the notes.
@@ -623,10 +673,16 @@ WIKIPEDIA_SUMMARY = "https://en.wikipedia.org/api/rest_v1/page/summary/"
 
 # Wikidata "instance of" (P31) values that count as a film or a video game.
 FILM_TYPES = {"Q11424", "Q24869", "Q24862", "Q93204", "Q506240", "Q202866", "Q226730", "Q229390",
-              "Q20650540", "Q29168811", "Q842256", "Q130232", "Q17517379", "Q1259759", "Q24856"}
+              "Q20650540", "Q29168811", "Q842256", "Q130232", "Q17517379", "Q24856"}
+# Television series, miniseries, animated series, web series, anime series, television programme.
+TV_TYPES = {"Q5398426", "Q1259759", "Q581714", "Q526877", "Q63952888", "Q15416"}
 GAME_TYPES = {"Q7889", "Q209163", "Q65963104", "Q111223304", "Q64170203", "Q4393107", "Q21125433"}
 _KIND_WORDS = {"movie": re.compile(r"\b(film|movie)\b", re.I),
+               "tv": re.compile(r"\b(?:television|TV)\b.*\b(?:series|show|program|programme|sitcom|serial)\b|"
+                                r"\b(?:sitcom|miniseries|soap opera)\b|\b(?:anime|web|animated) series\b", re.I),
                "game": re.compile(r"\bvideo ?game\b", re.I)}
+# Descriptions of single episodes and seasons, which aren't shows in their own right.
+_NOT_A_SHOW = re.compile(r"\b(?:episode|season) of\b|^episode\b|\bseason \d+\b", re.I)
 MINUTE, HOUR = "Q7727", "Q25235"
 
 
@@ -657,7 +713,8 @@ def _label(entity: dict) -> str | None:
     return ((labels.get("en") or labels.get("mul")) or {}).get("value")
 
 
-_DISAMBIGUATION = re.compile(r"\s*\((?:[^()]*\b(?:film|movie|video ?game|game)\b[^()]*)\)\s*$", re.I)
+_DISAMBIGUATION = re.compile(r"\s*\((?:[^()]*\b(?:film|movie|video ?game|game|TV|television|series|miniseries|"
+                             r"sitcom|programme|program)\b[^()]*)\)\s*$", re.I)
 
 
 def _title(entity: dict, summary: dict) -> str | None:
@@ -666,23 +723,38 @@ def _title(entity: dict, summary: dict) -> str | None:
     return _DISAMBIGUATION.sub("", title).strip() or None
 
 
-def _first_year(entity: dict) -> int | None:
-    years = [_year(v.get("time", "").lstrip("+")) for v in _claims(entity, "P577") if isinstance(v, dict)]
+def _first_year(entity: dict, prop="P577") -> int | None:
+    years = [_year(v.get("time", "").lstrip("+")) for v in _claims(entity, prop) if isinstance(v, dict)]
     years = [y for y in years if y]
     return min(years) if years else None
 
 
+def _amount(entity: dict, prop: str) -> int | None:
+    """A whole-number quantity, like a show's number of seasons ({"amount": "+5"})."""
+    for v in _claims(entity, prop):
+        try:
+            return int(float(str(v.get("amount", "")).lstrip("+")))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return None
+
+
 def _is_kind(entity: dict, kind: str) -> bool:
-    types = FILM_TYPES if kind == "movie" else GAME_TYPES
+    types = {"movie": FILM_TYPES, "tv": TV_TYPES, "game": GAME_TYPES}[kind]
     if set(_item_ids(entity, "P31")) & types:
         return True
     description = ((entity.get("descriptions") or {}).get("en") or {}).get("value", "")
+    if kind == "tv" and _NOT_A_SHOW.search(description):
+        return False
+    if kind == "movie" and _KIND_WORDS["tv"].search(description):
+        return False   # "television film" is a film, but "television series" isn't
     return bool(_KIND_WORDS[kind].search(description))
 
 
 def _genre_name(label: str, kind: str) -> str:
     """'science fiction film' -> 'Science fiction'; 'role-playing video game' -> 'Role-playing'."""
-    suffix = r"\s+(film|movie)s?$" if kind == "movie" else r"\s+(video\s+)?games?$"
+    suffix = {"movie": r"\s+(film|movie)s?$", "game": r"\s+(video\s+)?games?$",
+              "tv": r"\s+(?:television|TV|web)\s+(?:series|programs?|programmes?|shows?)$|\s+series$"}[kind]
     name = re.sub(suffix, "", label.strip(), flags=re.I) or label.strip()
     return name[:1].upper() + name[1:]
 
@@ -738,13 +810,41 @@ def parse_wikidata_game(e: dict, labels: dict, summary: dict | None = None) -> d
     )
 
 
+def parse_wikidata_tv(e: dict, labels: dict, summary: dict | None = None) -> dict:
+    summary = summary or {}
+    names = lambda prop, n=None: [labels[i] for i in _item_ids(e, prop) if i in labels][:n]
+    start = _first_year(e, "P580") or _first_year(e)
+    runtime = None
+    for v in _claims(e, "P2047"):
+        unit = str(v.get("unit", "")).rsplit("/", 1)[-1]
+        amount = float(str(v.get("amount", "0")).lstrip("+") or 0)
+        if amount and unit in (MINUTE, HOUR):
+            runtime = f"{round(amount * (60 if unit == HOUR else 1))} min"
+            break
+    return _candidate(
+        "tv", _title(e, summary), "Wikipedia",
+        creator=", ".join(names("P170")) or None,
+        year=start,
+        genre=", ".join(dict.fromkeys(_genre_name(g, "tv") for g in names("P136", 3))) or None,
+        extra={"synopsis": _summary_text(summary),
+               "composer": ", ".join(names("P86")) or None,
+               "network": ", ".join(names("P449", 2)) or None,
+               "aired": aired_span(start, _first_year(e, "P582")),
+               "seasons": _amount(e, "P2437"), "episodes": _amount(e, "P1113"), "runtime": runtime,
+               "cast": ", ".join(names("P161", 6)) or None,
+               "wikidata_id": e.get("id"),
+               "cover_url": _summary_image(summary)},
+    )
+
+
 # Properties whose items need names: director, composer, cast, genre, rating, developer,
-# designer, publisher, platform.
-_NAMED = {"movie": ("P57", "P86", "P161", "P136", "P1657"), "game": ("P178", "P287", "P123", "P400", "P136")}
+# designer, publisher, platform; for TV, creator and original network.
+_NAMED = {"movie": ("P57", "P86", "P161", "P136", "P1657"), "game": ("P178", "P287", "P123", "P400", "P136"),
+          "tv": ("P170", "P86", "P161", "P136", "P449")}
 
 
 def wikipedia_search(media_type: str, query: str, limit=5) -> list[dict]:
-    """Films or games matching a title, from Wikidata and English Wikipedia (no key needed).
+    """Films, TV shows or games matching a title, from Wikidata and English Wikipedia (no key needed).
     "Dune (2021)" puts the 2021 film first."""
     year = None
     m = re.search(r"\((\d{4})\)\s*$", query)
@@ -763,7 +863,8 @@ def wikipedia_search(media_type: str, query: str, limit=5) -> list[dict]:
         entities += [got[i] for i in ids[start:start + 50] if i in got]
     found = [e for e in entities if _is_kind(e, media_type)]
     if year:
-        found.sort(key=lambda e: _first_year(e) != year)   # the asked-for year first, order kept otherwise
+        began = (lambda e: _first_year(e, "P580") or _first_year(e)) if media_type == "tv" else _first_year
+        found.sort(key=lambda e: began(e) != year)   # the asked-for year first, order kept otherwise
     found = found[:limit]
     if not found:
         return []
@@ -775,7 +876,7 @@ def wikipedia_search(media_type: str, query: str, limit=5) -> list[dict]:
                          "props": "labels", "languages": "en|mul"}).get("entities", {})
         labels.update({i: _label(v) for i, v in got.items() if _label(v)})
 
-    parse = parse_wikidata_movie if media_type == "movie" else parse_wikidata_game
+    parse = {"movie": parse_wikidata_movie, "tv": parse_wikidata_tv, "game": parse_wikidata_game}[media_type]
     results = []
     for e in found:
         page = ((e.get("sitelinks") or {}).get("enwiki") or {}).get("title")
@@ -937,10 +1038,10 @@ def discogs_details(release_id) -> dict:
 # --------------------------------------------------------------------------- barcodes on products
 # UPCitemdb's free lookup (no key; about 100 lookups a day, one every few seconds) turns a
 # product barcode into a product name like "Dune (Blu-ray + Digital)". EncycloMedia uses it for
-# movies and games, which have no free barcode database of their own, and for albums MusicBrainz
+# movies, TV and games, which have no free barcode database of their own, and for albums MusicBrainz
 # doesn't know by barcode; the name is tidied up and searched as a title.
 UPCITEMDB = "https://api.upcitemdb.com/prod/trial/lookup"
-BARCODE_FIELD = {"book": "isbn", "music": "barcode", "movie": "upc", "game": "barcode"}
+BARCODE_FIELD = {"book": "isbn", "music": "barcode", "movie": "upc", "tv": "upc", "game": "barcode"}
 _product_cache: dict[str, dict | None] = {}
 
 
@@ -986,6 +1087,8 @@ _PLATFORMS = [  # longest first, so "Nintendo Switch 2" wins over "Nintendo Swit
 _FORMATS = {
     "movie": [(r"4k ultra hd|4k uhd|\buhd\b|\b4k\b", "4K Blu-ray"), (r"blu[- ]?ray", "Blu-ray"), (r"\bdvd\b", "DVD"),
               (r"\bvhs\b", "VHS")],
+    "tv": [(r"4k ultra hd|4k uhd|\buhd\b|\b4k\b", "4K Blu-ray"), (r"blu[- ]?ray", "Blu-ray"), (r"\bdvd\b", "DVD"),
+           (r"\bvhs\b", "VHS")],
     "music": [(r"\bvinyl\b|\blp\b|12\"", "Vinyl"), (r"cassette|\btape\b", "Cassette"), (r"\bsacd\b", "SACD"),
               (r"\bcd\b|compact disc", "CD")],
 }
@@ -995,6 +1098,24 @@ _NOISE = (r"blu[- ]?ray|\bdvd\b|4k|ultra hd|\buhd\b|\bhd\b|digital( copy| code| 
           r"(standard|special|collector'?s|deluxe|limited|anniversary|complete) edition|"
           r"video ?game|game of the year|\bgoty\b|\bplatinum hits\b|greatest hits|"
           r"\bnew\b|\bsealed\b|\bimport\b|\bused\b")
+# Which part of a TV show a box holds: "The Complete Series", "Season 2", "Seasons 1-3",
+# "The Complete Second Season", "Series 4" (British).
+_ORDINALS = "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|final"
+_SEASON = re.compile(
+    rf"(?:the\s+)?complete\s+(?:series|collection|box\s*set)"
+    rf"|(?:the\s+)?(?:complete\s+)?(?:{_ORDINALS})\s+(?:season|series)"
+    rf"|(?:the\s+)?(?:complete\s+)?(?:seasons?|series)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+    rf"(?:\s*(?:-|–|&|,|and|to|through)\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten))*"
+    rf"(?:\s+(?:complete|collection|box\s*set))?",
+    re.I)
+
+
+def _season_label(text: str) -> str:
+    """'the complete second season' -> 'The Complete Second Season'; 'seasons 1-3' -> 'Seasons 1–3'."""
+    words = re.sub(r"\s+", " ", text).strip()
+    words = re.sub(r"(\d)\s*-\s*(\d)", r"\1–\2", words)
+    return " ".join(w if w.isdigit() or w in ("and", "to", "through") else w[:1].upper() + w[1:].lower()
+                    for w in words.split(" "))
 
 
 def product_details(name: str, media_type: str) -> dict:
@@ -1002,7 +1123,13 @@ def product_details(name: str, media_type: str) -> dict:
     'Dune (Blu-ray + Digital)' -> title 'Dune', format 'Blu-ray';
     'The Last of Us Part II - PlayStation 4' -> title 'The Last of Us Part II', platform 'PlayStation 4'."""
     low = name.casefold()
-    out: dict[str, str | None] = {"format": None, "platform": None}
+    out: dict[str, str | None] = {"format": None, "platform": None, "edition": None}
+    if media_type == "tv":   # "The Office: The Complete Series (DVD)" -> The Office, edition The Complete Series
+        season = _SEASON.search(name)
+        if season:
+            out["edition"] = _season_label(season.group(0))
+            name = (name[:season.start()] + " " + name[season.end():]).strip()
+            name = re.sub(r"[\s:,\-–—]+(?=[(\[]|$)", " ", name).strip()   # a colon left dangling
     if media_type == "game":
         out["platform"] = next((p for rx, p in _PLATFORMS if re.search(rx, low)), None)
     for rx, fmt in _FORMATS.get(media_type, []):
@@ -1039,6 +1166,8 @@ def by_product(media_type: str, code: str, limit=5) -> list[dict]:
         results = music_search(query=found["title"], limit=limit)
     elif source_for(media_type) == "TMDB" and media_type == "movie":
         results = movie_search(found["title"], limit)
+    elif source_for(media_type) == "TMDB" and media_type == "tv":
+        results = tv_search(found["title"], limit)
     elif source_for(media_type) == "IGDB" and media_type == "game":
         results = game_search(found["title"], limit)
     else:
@@ -1053,6 +1182,8 @@ def by_product(media_type: str, code: str, limit=5) -> list[dict]:
             r["extra"]["platform"] = found["platform"]
         if found["format"]:
             r["format"] = found["format"]
+        if found["edition"]:
+            r["extra"]["edition"] = found["edition"]
         r["barcode_product"] = product["title"]
     return results
 
@@ -1090,13 +1221,21 @@ def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5) -> 
         if code and not query and not results:   # a pressing MusicBrainz doesn't have
             return by_product(media_type, code, limit)
         return results
-    if media_type in ("movie", "game"):
+    if media_type in ("movie", "tv", "game"):
         if code and not query:
             return by_product(media_type, code, limit)
+        edition = None
+        if media_type == "tv":   # "Breaking Bad Season 2": search for the show, keep the season as the edition
+            asked = product_details(query, "tv")
+            edition, query = asked["edition"], asked["title"] if asked["edition"] else query
         source = source_for(media_type)
         if source == "TMDB":
-            return movie_search(query, limit)
-        if source == "IGDB":
-            return game_search(query, limit)
-        return wikipedia_search(media_type, query, limit)
+            results = tv_search(query, limit) if media_type == "tv" else movie_search(query, limit)
+        elif source == "IGDB":
+            results = game_search(query, limit)
+        else:
+            results = wikipedia_search(media_type, query, limit)
+        for r in results if edition else []:
+            r["extra"]["edition"] = edition
+        return results
     raise MetadataError(f"Unknown media type {media_type!r}")

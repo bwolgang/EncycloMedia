@@ -11,7 +11,7 @@
   <form method="post" action="{{ url_for('genres.genres_define') }}">
     <input type="hidden" name="type" value="{{ t }}">
     <input type="hidden" name="old" value="{{ g.name }}">
-    <label>Name <span class="hint">renaming changes it on your {{ TYPE_TITLE[t]|lower }}; an existing name merges the two</span>
+    <label>Name <span class="hint">renaming changes it on your {{ TYPE_PLURAL[t] }}; an existing name merges the two</span>
       <input name="name" value="{{ g.name }}" required></label>
     <label>Description
       <textarea name="description" rows="3" placeholder="What defines {{ g.name }}?">{{ g.description or '' }}</textarea></label>
@@ -222,10 +222,10 @@ New genres from your items are filed automatically; use Edit to move, describe o
 </nav>
 
 <div class="toolbar">
-  <input type="search" id="find" placeholder="Find a {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] }} genre…" aria-label="Find a genre">
+  <input type="search" id="find" placeholder="Find a {{ TYPE_PLURAL[t] if t == 'music' else ITEM_NOUN[t] }} genre…" aria-label="Find a genre">
   <label class="check"><input type="checkbox" id="onlyOwned"> Only genres in my collection</label>
   <details class="add" {{ 'open' if not (tree.top or tree.uncategorized) }}>
-    <summary>+ Add a {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] }} genre</summary>
+    <summary>+ Add a {{ TYPE_PLURAL[t] if t == 'music' else ITEM_NOUN[t] }} genre</summary>
     <form method="post" action="{{ url_for('genres.genres_define') }}">
       <input type="hidden" name="type" value="{{ t }}">
       <label>Name <input name="name" required placeholder="e.g. Shoegaze" list="treeGenres"></label>
@@ -245,7 +245,7 @@ New genres from your items are filed automatically; use Edit to move, describe o
     {% for g in tree.top %}{{ card(g) }}{% endfor %}
   </div>
   {% else %}
-  <p class="nothing">No overarching genres for {{ TYPE_TITLE[t]|lower }} yet. Add one above and tick “Overarching genre”.</p>
+  <p class="nothing">No overarching genres for {{ TYPE_PLURAL[t] }} yet. Add one above and tick “Overarching genre”.</p>
   {% endif %}
 
   {% if tree.uncategorized %}

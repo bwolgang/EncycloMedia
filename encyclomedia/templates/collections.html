@@ -72,7 +72,7 @@
     <div class="counts" style="margin-top:8px">
       {% if not c.total %}Empty{% endif %}
       {% for t in MEDIA_TYPES if c.counts.get(t) %}
-        <span><b class="t-{{ t }}">{{ c.counts[t] }}</b> {{ TYPE_TITLE[t]|lower if t == 'music' else ITEM_NOUN[t] ~ ('' if c.counts[t] == 1 else 's') }}</span>
+        <span><b class="t-{{ t }}">{{ c.counts[t] }}</b> {{ TYPE_PLURAL[t] if t == 'music' else ITEM_NOUN[t] ~ ('' if c.counts[t] == 1 else 's') }}</span>
       {% endfor %}
     </div>
   </a>

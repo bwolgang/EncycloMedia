@@ -30,7 +30,8 @@ from ..catalog import (
 
 FIELD_LABELS = {"isbn": "ISBN", "upc": "UPC", "edition_year": "Edition year (your copy)", "cover_url": "Cover image URL", "tracklist": "Track list", "catalog_number": "Catalog number",
                 "country": "Country of release", "discogs_id": "Discogs release",
-                "discs": "Discs", "players": "Players"}
+                "discs": "Discs", "players": "Players",
+                "network": "Network", "aired": "Aired", "seasons": "Seasons", "episodes": "Episodes"}
 
 
 def label(field: str) -> str:
@@ -39,7 +40,7 @@ def label(field: str) -> str:
 
 
 # How each type credits its creator on the details page ("Directed by Denis Villeneuve").
-CREDIT_PHRASE = {"book": "by", "music": "by", "movie": "Directed by", "game": "Developed by"}
+CREDIT_PHRASE = {"book": "by", "music": "by", "movie": "Directed by", "tv": "Created by", "game": "Developed by"}
 
 # Fields that get their own section on the details page rather than a table row.
 LIST_FIELDS = {"tracklist": ";", "cast": ","}
@@ -82,17 +83,21 @@ def copy_rows(item: dict) -> list[tuple[str, str, str]]:
             if item["extra"].get(f) not in (None, "")]
 
 
-# Each media type has its own page: /books, /music, /movies, /games.
-TYPE_SLUG = {"book": "books", "music": "music", "movie": "movies", "game": "games"}
+# Each media type has its own page: /books, /music, /movies, /tv, /games.
+TYPE_SLUG = {"book": "books", "music": "music", "movie": "movies", "tv": "tv", "game": "games"}
 SLUG_TYPE = {slug: t for t, slug in TYPE_SLUG.items()}
-TYPE_TITLE = {"book": "Books", "music": "Music", "movie": "Movies", "game": "Games"}
-ITEM_NOUN = {"book": "book", "music": "album", "movie": "movie", "game": "game"}
+TYPE_TITLE = {"book": "Books", "music": "Music", "movie": "Movies", "tv": "TV", "game": "Games"}
+# The type of one item, as a label ("TV", not "Tv"), and the whole type in a sentence ("your TV shows").
+TYPE_NAME = {"book": "Book", "music": "Music", "movie": "Movie", "tv": "TV", "game": "Game"}
+TYPE_PLURAL = {"book": "books", "music": "music", "movie": "movies", "tv": "TV shows", "game": "games"}
+ITEM_NOUN = {"book": "book", "music": "album", "movie": "movie", "tv": "TV show", "game": "game"}
 
 
 def part_type_guess(kind, default) -> str:
     """What kind of entry a part probably is: a DVD is a movie, a booklet a book..."""
     k = str(kind or "").casefold()
-    for words, media_type in ((("dvd", "blu-ray", "bluray", "vhs", "laserdisc", "film"), "movie"),
+    for words, media_type in ((("season", "series", "episode", "tv"), "tv"),
+                              (("dvd", "blu-ray", "bluray", "vhs", "laserdisc", "film"), "movie"),
                               (("cd", "vinyl", "lp", "cassette", "record", "sacd"), "music"),
                               (("book", "comic", "novel", "zine"), "book"),
                               (("game", "cartridge", "cart"), "game")):
@@ -201,6 +206,9 @@ def external_links(item: dict) -> list[tuple[str, str]]:
     if t == "movie":
         query = f"{title} y:{item['year']}" if item.get("year") else title
         return [("TMDB", f"https://www.themoviedb.org/search/movie?query={quote_plus(query)}")]
+    if t == "tv":
+        query = f"{title} y:{item['year']}" if item.get("year") else title
+        return [("TMDB", f"https://www.themoviedb.org/search/tv?query={quote_plus(query)}")]
     if t == "game":
         return [("IGDB", f"https://www.igdb.com/search?type=1&q={quote_plus(title)}")]
     return []

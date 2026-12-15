@@ -18,7 +18,7 @@ def index():
     return browse(None)
 
 
-@bp.get("/<any(books, music, movies, games):kind>")
+@bp.get("/<any(books, music, movies, tv, games):kind>")
 def media_page(kind):
     return browse(SLUG_TYPE[kind])
 
