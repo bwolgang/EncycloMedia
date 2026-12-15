@@ -252,6 +252,7 @@
   <input type="file" name="cover_file" id="coverFile" form="itemForm" hidden
          accept="image/jpeg,image/png,image/webp,image/gif">
   <input type="hidden" name="cover_url" id="coverUrl" form="itemForm" value="{{ cover_url }}">
+  <input type="hidden" name="cover_download" id="coverDownload" form="itemForm" value="">
   <div class="cover-actions">
     <button type="button" id="coverChoose">Upload image</button>
     <button type="button" id="coverRemove" class="danger" {{ 'hidden' if not cover_url }}>Remove</button>
@@ -286,6 +287,7 @@
 </div>
 
 <script src="{{ url_for('static', filename='scanner.js') }}"></script>
+<script src="{{ url_for('static', filename='coverdrop.js') }}"></script>
 <script>
 const CREATOR_LABEL = {{ CREATOR_LABEL|tojson }};
 const YEAR_LABEL = {{ YEAR_LABEL|tojson }};
@@ -297,7 +299,7 @@ const EDITION_HINT = {
   game: "Standard, Collector's edition, Game of the Year…"};
 const GENRES_BY_TYPE = {{ genres_by_type|tojson }};
 const form = document.getElementById('itemForm');
-const currentType = () => form.querySelector('input[name=media_type]:checked')?.value || 'book';
+const currentType = () => (form.querySelector('input[name=media_type]:checked') || {value: 'book'}).value;
 
 // Where auto-fill looks for each media type, and what it can search by.
 const LOOKUP_SOURCES = {{ lookup_sources|tojson }};
@@ -506,7 +508,7 @@ async function lookup() {
       if (data.query) { q.value = data.query; scannedCode = null; q.focus(); }   // a barcode's product name, to adjust
       return;
     }
-    const product = data.results[0]?.barcode_product;
+    const product = data.results[0] && data.results[0].barcode_product;
     msg.textContent = (product ? `The barcode is “${product}” (UPCitemdb). ` : '') + (data.results.length
       ? `${data.results.length} match(es) on ${LOOKUP_SOURCES[t]}. Click one to fill the form.`
       : `No matches on ${LOOKUP_SOURCES[t]}. Is the right media type selected at the top?`);
@@ -571,6 +573,7 @@ function fill(c) {
 // stay as they are (they're filled only when still blank).
 const PRESSING_FIELDS = ['label', 'catalog_number', 'country', 'edition_year', 'barcode', 'discogs_id', 'discs'];
 const musicField = k => form.querySelector(`fieldset[data-type="music"] [name="extra__${k}"]`);
+const fieldValue = el => (el && el.value) || '';
 async function findPressing() {
   const msg = document.getElementById('lookupMsg'), list = document.getElementById('cands');
   if (lookupBusy) return;
@@ -579,8 +582,8 @@ async function findPressing() {
   list.innerHTML = ''; msg.textContent = 'Searching Discogs…';
   lastLookupType = 'music';
   const params = new URLSearchParams({artist: form.elements['creator'].value, title: form.elements['title'].value,
-    barcode: musicField('barcode')?.value || '', catno: musicField('catalog_number')?.value || '',
-    discogs_id: musicField('discogs_id')?.value || ''});
+    barcode: fieldValue(musicField('barcode')), catno: fieldValue(musicField('catalog_number')),
+    discogs_id: fieldValue(musicField('discogs_id'))});
   try {
     const res = await fetch(`{{ url_for('api.api_pressings') }}?${params}`);
     const data = await res.json();
@@ -651,27 +654,49 @@ function setCoverUrl(url) {
   coverLink.value = url.startsWith('/covers/') ? '' : url;
   showPreview(url);
 }
-function useFile(file) {
+let droppedFile = null;   // a dropped image this browser couldn't put in the file box; sent on Save
+function useFile(file, dropped) {
   if (!file) return;
-  if (!file.type.startsWith('image/')) { coverHint.textContent = 'That file isn\'t an image.'; return; }
+  document.getElementById('coverDownload').value = '';
+  if (EncycloCover.imageKind(file) !== 'ok') {
+    coverHint.textContent = EncycloCover.MESSAGES[EncycloCover.imageKind(file)]; return;
+  }
   if (file.size > MAX_BYTES) { coverHint.textContent = 'That image is over 20 MB.'; return; }
-  const dt = new DataTransfer(); dt.items.add(file); coverFile.files = dt.files;
+  droppedFile = dropped && !EncycloCover.attach(coverFile, file) ? file : null;
   showPreview(URL.createObjectURL(file));
   coverHint.textContent = `“${file.name}” will be saved when you click ${form.querySelector('button.primary').textContent.trim()}.`;
 }
+form.addEventListener('submit', e => {
+  if (!droppedFile || e.defaultPrevented) return;
+  e.preventDefault();
+  const save = form.querySelector('button.primary');
+  save.disabled = true;
+  EncycloCover.send(form, 'cover_file', droppedFile).catch(() => {
+    save.disabled = false;
+    coverHint.textContent = 'Saving didn’t get through. Try again, or use Upload image.';
+  });
+});
 coverPreview.addEventListener('error', () => { if (coverPreview.src) showPreview(''); });
-coverFile.addEventListener('change', () => useFile(coverFile.files[0]));
+coverFile.addEventListener('change', () => { droppedFile = null; useFile(coverFile.files[0]); });
 document.getElementById('coverChoose').addEventListener('click', () => coverFile.click());
 coverDrop.addEventListener('click', () => coverFile.click());
 coverDrop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); coverFile.click(); } });
-for (const ev of ['dragenter', 'dragover']) coverDrop.addEventListener(ev, e => { e.preventDefault(); coverDrop.classList.add('over'); });
-for (const ev of ['dragleave', 'drop']) coverDrop.addEventListener(ev, () => coverDrop.classList.remove('over'));
-coverDrop.addEventListener('drop', e => { e.preventDefault(); useFile(e.dataTransfer.files[0]); });
+EncycloCover.zone(coverDrop, {
+  onFile: file => useFile(file, true),
+  onUrl: url => {   // a picture dragged from a web page: downloaded when you save
+    coverFile.value = ''; droppedFile = null; setCoverUrl(url);
+    document.getElementById('coverDownload').value = url;
+    coverHint.textContent = `The picture from ${url.split('/')[2]} will be copied into your catalog when you click ${form.querySelector('button.primary').textContent.trim()}.`;
+  },
+  onError: message => { coverHint.textContent = message; }
+});
 document.getElementById('coverRemove').addEventListener('click', () => {
-  coverFile.value = ''; setCoverUrl(''); coverHint.textContent = DEFAULT_HINT;
+  document.getElementById('coverDownload').value = '';
+  coverFile.value = ''; droppedFile = null; setCoverUrl(''); coverHint.textContent = DEFAULT_HINT;
 });
 coverLink.addEventListener('change', () => {
-  coverFile.value = ''; setCoverUrl(coverLink.value.trim()); coverHint.textContent = DEFAULT_HINT;
+  document.getElementById('coverDownload').value = '';
+  coverFile.value = ''; droppedFile = null; setCoverUrl(coverLink.value.trim()); coverHint.textContent = DEFAULT_HINT;
 });
 </script>
 {% endblock %}

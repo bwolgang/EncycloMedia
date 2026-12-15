@@ -27,6 +27,10 @@ class CoverError(ValueError):
     """The upload isn't a usable image."""
 
 
+class NotAPicture(CoverError):
+    """A dropped link that leads to something other than a picture (a web page, say)."""
+
+
 def covers_dir_for(db_path) -> Path | None:
     """Folder that holds a database's uploaded covers (None for in-memory databases)."""
     if not db_path or str(db_path) == ":memory:":
@@ -77,6 +81,31 @@ def prepare(data: bytes) -> tuple[bytes, str]:
             return out.getvalue(), "jpg"
     except Exception as e:  # corrupt or truncated file
         raise CoverError("That image couldn't be read; it may be damaged.") from e
+
+
+def download(url: str, timeout=15) -> bytes:
+    """Fetch a picture from the web (one dragged from a web page), so it can be kept as an uploaded
+    cover rather than a link that may stop working. Raises CoverError if that isn't possible."""
+    import urllib.error
+    import urllib.request
+
+    from . import metadata
+    if not re.match(r"https?://", str(url or ""), re.I):
+        raise NotAPicture("that isn't a link to a picture on the web")
+    host = re.sub(r"^https?://([^/:?#]+).*$", r"\1", url, flags=re.I)
+    request = urllib.request.Request(url, headers={"User-Agent": metadata.USER_AGENT, "Accept": "image/*"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout, context=metadata.ssl_context()) as response:
+            data = response.read(MAX_UPLOAD_BYTES + 1)
+    except urllib.error.HTTPError as e:
+        raise CoverError(f"{host} wouldn't share it: HTTP {e.code}") from e
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise CoverError(f"couldn't reach {host}") from e
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise CoverError(f"Images must be under {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+    if detect_type(data) is None:
+        raise NotAPicture(f"what {host} sent back isn't a JPG, PNG, WebP or GIF picture")
+    return data
 
 
 def filename_from_url(url) -> str | None:

@@ -3893,3 +3893,103 @@ def test_updates_on_the_settings_page(cat, monkeypatch):
     assert "is available" not in client.get("/").get_data(as_text=True)
     client.post("/updates/settings", data={"update_checks": "on"})
     assert "update_checks" not in Catalog(cat.db_path).settings()
+
+
+# --------------------------------------------------------------------------- dropping covers
+def test_cover_drop_works_in_older_browsers(cat):
+    client = create_app(cat.db_path).test_client()
+    item_id = cat.add("movie", "Arrival")
+    for page in (f"/item/{item_id}", "/add?type=movie", f"/item/{item_id}/edit"):
+        html = client.get(page).get_data(as_text=True)
+        assert "/static/coverdrop.js" in html, page
+        # Inline scripts stay readable by older Safari (before 13.1): one unknown word stops a whole script.
+        for script in re.findall(r"<script>(.*?)</script>", html, re.S):
+            assert "?." not in script and "??" not in script, page
+    js = client.get("/static/coverdrop.js").get_data(as_text=True)
+    code = js.split("'use strict'")[1]                           # (the comment above it mentions them)
+    assert "?." not in code and "??" not in code
+    assert "new DataTransfer()" in js and "fetch(" in js       # the file box when it can, the form sent otherwise
+
+
+def _jpeg_bytes():
+    import io as _io
+
+    from PIL import Image
+    buf = _io.BytesIO()
+    Image.new("RGB", (40, 60), (30, 90, 160)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def _fake_web(monkeypatch, pages):
+    """covers.download, with the web replaced by `pages`: url -> bytes, or an exception to raise."""
+    from encyclomedia import covers
+    real = covers.download
+
+    class Reply:
+        def __init__(self, body): self.body = body
+        def read(self, n=-1): return self.body[:n] if n >= 0 else self.body
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def urlopen(request, timeout=None, context=None):
+        found = pages[request.full_url]
+        if isinstance(found, Exception):
+            raise found
+        return Reply(found)
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    return real
+
+
+def test_downloading_a_dropped_picture(monkeypatch):
+    import urllib.error
+
+    from encyclomedia import covers
+    jpg = _jpeg_bytes()
+    _fake_web(monkeypatch, {
+        "https://img.example/a.jpg": jpg,
+        "https://example.org/page": b"<!doctype html><html>...",
+        "https://blocked.example/b.jpg": urllib.error.HTTPError("https://blocked.example/b.jpg", 403, "Forbidden", {}, None),
+        "https://gone.example/c.jpg": urllib.error.URLError("no route to host"),
+    })
+    assert covers.download("https://img.example/a.jpg") == jpg
+    with pytest.raises(covers.NotAPicture, match="example.org sent back isn't"):
+        covers.download("https://example.org/page")
+    with pytest.raises(covers.CoverError, match="blocked.example wouldn't share it: HTTP 403"):
+        covers.download("https://blocked.example/b.jpg")
+    with pytest.raises(covers.CoverError, match="couldn't reach gone.example"):
+        covers.download("https://gone.example/c.jpg")
+    with pytest.raises(covers.NotAPicture):
+        covers.download("javascript:alert(1)")
+
+
+def test_a_picture_dragged_from_a_web_page_becomes_the_cover(cat, monkeypatch):
+    import urllib.error
+    _fake_web(monkeypatch, {
+        "https://img.example/arrival.jpg": _jpeg_bytes(),
+        "https://example.org/arrival-page": b"<html>not a picture</html>",
+        "https://blocked.example/arrival.jpg": urllib.error.HTTPError("x", 403, "Forbidden", {}, None)})
+    client = create_app(cat.db_path).test_client()
+    item_id = cat.add("movie", "Arrival", extra={"runtime": "116 min"})
+    cover = lambda: Catalog(cat.db_path).get(item_id)["extra"].get("cover_url")   # noqa: E731
+
+    # On the item page: downloaded and kept like an uploaded file.
+    client.post(f"/item/{item_id}/cover", data={"cover_download": "https://img.example/arrival.jpg"})
+    kept = cover()
+    assert kept.startswith("/covers/") and Catalog(cat.db_path).get(item_id)["extra"]["runtime"] == "116 min"
+    # A link to a page, not a picture: the cover stays as it was.
+    page = client.post(f"/item/{item_id}/cover", data={"cover_download": "https://example.org/arrival-page"},
+                       follow_redirects=True).get_data(as_text=True)
+    assert cover() == kept and "wasn&#39;t changed" in page
+    # A site that won't allow the download: linked instead.
+    page = client.post(f"/item/{item_id}/cover", data={"cover_download": "https://blocked.example/arrival.jpg"},
+                       follow_redirects=True).get_data(as_text=True)
+    assert cover() == "https://blocked.example/arrival.jpg" and "linked" in page
+
+    # On the add form: the link is what the form sends as the cover; it's downloaded on save.
+    for link, expect in (("https://img.example/arrival.jpg", "/covers/"),
+                         ("https://blocked.example/arrival.jpg", "https://blocked.example/"),
+                         ("https://example.org/arrival-page", None)):
+        title = f"Drop {link}"
+        client.post("/add", data={"media_type": "movie", "title": title, "cover_url": link, "cover_download": link})
+        saved = Catalog(cat.db_path).search(title)[0]["extra"].get("cover_url")
+        assert (not saved) if expect is None else saved.startswith(expect), (link, saved)

@@ -484,10 +484,12 @@
     if (!on) boxes.forEach(b => { b.checked = false; });
     refresh();
   }
-  document.getElementById('selectBtn')?.addEventListener('click', () => setMode(true));
+  const selectBtn = document.getElementById('selectBtn');
+  if (selectBtn) selectBtn.addEventListener('click', () => setMode(true));
   document.getElementById('bulkDone').addEventListener('click', () => setMode(false));
   document.getElementById('bulkAll').addEventListener('click', () => { matching.disabled = true; boxes.forEach(b => { b.checked = true; }); refresh(); });
-  document.getElementById('bulkEvery')?.addEventListener('click', () => { matching.disabled = false; boxes.forEach(b => { b.checked = true; }); refresh(); });
+  const bulkEvery = document.getElementById('bulkEvery');
+  if (bulkEvery) bulkEvery.addEventListener('click', () => { matching.disabled = false; boxes.forEach(b => { b.checked = true; }); refresh(); });
   document.getElementById('bulkNone').addEventListener('click', () => { matching.disabled = true; boxes.forEach(b => { b.checked = false; }); refresh(); });
   boxes.forEach(b => b.addEventListener('change', () => { if (!b.checked) matching.disabled = true; refresh(); }));
   // In Select mode, clicking anywhere on a card (but a link) ticks it.

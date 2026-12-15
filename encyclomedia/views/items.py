@@ -5,6 +5,7 @@ from datetime import date
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, send_file, url_for
 
+from .. import covers
 from ..catalog import COPY_FIELDS, MEDIA_TYPES, PART_KINDS, split_genres
 from .common import (
     apply_cover_upload,
@@ -133,8 +134,19 @@ def cover_image(filename):
 
 @bp.post("/item/<int:item_id>/cover")
 def upload_cover(item_id):
-    catalog().get(item_id) or abort(404)
-    if not (request.files.get("cover_file") and request.files["cover_file"].filename):
+    item = catalog().get(item_id) or abort(404)
+    dropped = request.form.get("cover_download", "").strip()   # a picture dragged from a web page
+    if dropped and not request.files.get("cover_file"):
+        try:   # kept in your catalog like an uploaded file, so it can't stop working later
+            catalog().set_cover_image(item_id, covers.download(dropped))
+            flash("Cover updated.", "ok")
+        except covers.NotAPicture as e:   # e.g. a link to a web page
+            flash(f"The cover wasn't changed: {e}.", "error")
+        except covers.CoverError as e:    # offline, or the site blocks downloads: link to it instead
+            catalog().update(item_id, extra={**item["extra"], "cover_url": dropped})
+            flash(f"Cover updated. The picture couldn't be copied into your catalog ({e}), so it's linked "
+                  "from the web instead.", "ok")
+    elif not (request.files.get("cover_file") and request.files["cover_file"].filename):
         flash("Choose an image first.", "error")
     elif apply_cover_upload(item_id):
         flash("Cover updated.", "ok")

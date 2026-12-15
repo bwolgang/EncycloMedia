@@ -19,6 +19,7 @@
   .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline;
              font: inherit; display: inline; }
   .drop-hint { width: 100%; text-align: center; font-size: 12px; }
+  .drop-hint.error { color: var(--warn-ink); }
   .actions { display: grid; gap: 8px; margin-top: 16px; }
   .actions .btn, .actions button { width: 100%; text-align: center; }
   .actions form { margin: 0; }
@@ -180,7 +181,8 @@
         <span class="muted">·</span>
         <button class="linkish" type="submit" form="removeCover">Remove</button>
       {% endif %}
-      <span class="muted drop-hint">or drop an image on the cover</span>
+      <span class="muted drop-hint" id="dropHint" aria-live="polite">or drop an image on the cover</span>
+      <input type="hidden" name="cover_download" id="droppedUrl" disabled>
     </form>
     <form id="removeCover" method="post" action="{{ url_for('items.remove_cover', item_id=item.id) }}"
           data-msg="Remove the cover image?" onsubmit="return confirm(this.dataset.msg)" hidden></form>
@@ -575,17 +577,29 @@ document.querySelectorAll('[data-part-edit]').forEach(btn => btn.addEventListene
   panel.hidden = !panel.hidden;
   if (!panel.hidden) panel.querySelector('input[name=label]').focus();
 }));
-// Drag an image file onto the cover to replace it.
-(() => {
-  const col = document.querySelector('.cover-col'), input = document.getElementById('quickCover');
-  for (const ev of ['dragenter', 'dragover']) col.addEventListener(ev, e => { e.preventDefault(); col.classList.add('over'); });
-  for (const ev of ['dragleave', 'drop']) col.addEventListener(ev, () => col.classList.remove('over'));
-  col.addEventListener('drop', e => {
-    e.preventDefault();
-    const file = e.dataTransfer.files[0];
-    if (!file || !file.type.startsWith('image/')) return;
-    const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files;
-    input.form.submit();
+</script>
+<script src="{{ url_for('static', filename='coverdrop.js') }}"></script>
+<script>
+// Drop an image file (or a picture from a web page) onto the cover to replace it.
+(function () {
+  var col = document.querySelector('.cover-col'), input = document.getElementById('quickCover');
+  var hint = document.getElementById('dropHint');
+  if (!col || !window.EncycloCover) return;
+  EncycloCover.zone(col, {
+    onFile: function (file) {
+      hint.textContent = 'Uploading ' + file.name + '…';
+      if (EncycloCover.attach(input, file)) input.form.submit();
+      else EncycloCover.send(input.form, 'cover_file', file).catch(function () {
+        hint.textContent = 'The upload didn’t get through. Try Choose file instead.';
+      });
+    },
+    onUrl: function (url) {
+      var field = document.getElementById('droppedUrl');
+      field.value = url; field.disabled = false;
+      hint.textContent = 'Using the picture from ' + url.split('/')[2] + '…';
+      input.form.submit();
+    },
+    onError: function (message) { hint.textContent = message; hint.classList.add('error'); }
   });
 })();
 </script>

@@ -236,9 +236,25 @@ def genre_context():
 
 
 def apply_cover_upload(item_id) -> bool:
-    """Save an uploaded cover from the request, if any. Returns False (and flashes why) on a bad file."""
+    """Save an uploaded cover from the request, if any. Returns False (and flashes why) on a bad file.
+
+    A picture dragged from a web page arrives as its link (cover_download). It's downloaded and kept
+    like an uploaded file, so it can't break later; if the site won't allow that, the cover links to
+    the picture instead (the cover_url the form also sent)."""
     upload = request.files.get("cover_file")
     if not upload or not upload.filename:
+        link = request.form.get("cover_download", "").strip()
+        if link:
+            try:
+                catalog().set_cover_image(item_id, covers.download(link))
+            except covers.NotAPicture as e:   # e.g. a link to a page: don't keep it as the cover
+                item = catalog().get(item_id)
+                if item and item["extra"].get("cover_url") == link:
+                    catalog().clear_cover(item_id)
+                flash(f"No cover was saved: {e}.", "error")
+            except covers.CoverError as e:   # offline, or the site blocks downloads: link to it instead
+                flash(f"The picture couldn't be copied into your catalog ({e}), so the cover links to it "
+                      "on the web instead.", "ok")
         return True
     try:
         catalog().set_cover_image(item_id, upload.read())

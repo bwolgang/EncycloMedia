@@ -417,6 +417,12 @@ Each item can have a cover, either fetched by auto-fill or uploaded by you. A ph
 - **Edit form:** use the **Cover** panel. Click **Upload image** or drop a file onto the box, and the preview
   updates immediately. You can also paste an image link, or click **Remove**.
 - **Details page:** click **Add a cover image** / **Change cover**, or drop an image straight onto the cover.
+- **Dropping** works in any browser, including the older Safari on older Macs. You can drop an image file
+  from Finder or File Explorer, or drag a picture straight from another browser tab. A picture from the web is
+  downloaded and kept in your catalog like an uploaded file, so it can't stop working later; if the site won't
+  allow that (or you're offline), the cover links to the picture on the web instead. Google Images thumbnails
+  work too. A drop that misses the box is ignored rather than opening the image in place of the page. iPhone
+  HEIC photos aren't accepted: export them as JPEG first (in Preview, File → Export…).
 - JPG, PNG, WebP and GIF files up to 20 MB are accepted. Files are checked by their content, not their name.
   With Pillow installed, phone photos are turned the right way up and shrunk to at most 1200×1800.
 - Uploads are stored in a folder next to your database: `~/.encyclomedia_covers/` for the default catalog, or
