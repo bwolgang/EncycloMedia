@@ -146,7 +146,35 @@ def looks_like_code(text: str) -> bool:
 OPENLIBRARY = "https://openlibrary.org"
 
 
-def parse_openlibrary_book(d: dict, isbn=None, first_published=None, details=None) -> dict:
+def clean_description(value) -> str | None:
+    """An Open Library description as plain text. They come as text or {"type": ..., "value": text},
+    often with web-style links ("[Dune][1]", "[here](https://...)") and a footer after a "----" line
+    listing editions or sources, which is dropped."""
+    if isinstance(value, dict):
+        value = value.get("value")
+    text = str(value or "").replace("\r\n", "\n")
+    text = re.split(r"\n\s*(?:-{3,}|\*{3,}|_{3,})\s*(?:\n|$)", text)[0]            # footers
+    text = re.sub(r"^\s*\[\d+\]:\s*\S+.*$", "", text, flags=re.M)                  # [1]: https://...
+    text = re.sub(r"\[([^\]]+)\]\[\d*\]", r"\1", text)                             # [text][1]
+    text = re.sub(r"\[([^\]]+)\]\((?:https?://|/)[^)]*\)", r"\1", text)             # [text](url)
+    text = re.sub(r"\(\s*(?:source|from)\s*:[^)]*\)\s*$", "", text.strip(), flags=re.I)  # (Source: ...)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = "\n".join(line.rstrip() for line in text.split("\n")).strip()
+    return text or None
+
+
+def work_description(work_key) -> str | None:
+    """The description of a book in general (its Open Library "work"), e.g. "/works/OL893415W"."""
+    key = re.sub(r"[^A-Za-z0-9/]", "", str(work_key or ""))
+    if not re.fullmatch(r"/?works/OL\d+W", key):
+        return None
+    try:
+        return clean_description(_http(f"{OPENLIBRARY}/{key.lstrip('/')}.json").get("description"))
+    except MetadataError:
+        return None   # the rest of the book's details are still worth having
+
+
+def parse_openlibrary_book(d: dict, isbn=None, first_published=None, details=None, synopsis=None) -> dict:
     """An ISBN identifies one edition, so its publish_date is the edition's year.
     `first_published` is the work's original year, looked up separately. `details`
     is the edition record (jscmd=details), which names the edition and its format."""
@@ -165,7 +193,7 @@ def parse_openlibrary_book(d: dict, isbn=None, first_published=None, details=Non
                "isbn": isbn, "edition": (details.get("edition_name") or "").strip() or None,
                "edition_year": edition_year,
                "publisher": publishers[0] if publishers else None,
-               "pages": d.get("number_of_pages"),
+               "pages": d.get("number_of_pages"), "synopsis": synopsis,
                "cover_url": cover.get("large") or cover.get("medium")},
     )
 
@@ -182,7 +210,7 @@ def parse_openlibrary_search(data: dict) -> list[dict]:
     for doc in data.get("docs", []):
         isbns = doc.get("isbn") or []
         isbn = next((i for i in isbns if len(i) == 13), isbns[0] if isbns else None)
-        out.append(_candidate(
+        out.append(cand := _candidate(
             "book", doc.get("title"), "Open Library",
             creator=", ".join(doc.get("author_name", [])) or None,
             year=doc.get("first_publish_year"),
@@ -193,6 +221,9 @@ def parse_openlibrary_search(data: dict) -> list[dict]:
                    "cover_url": f"https://covers.openlibrary.org/b/id/{doc['cover_i']}-M.jpg"
                    if doc.get("cover_i") else None},
         ))
+        if str(doc.get("key") or "").startswith("/works/"):
+            # The synopsis is fetched only for the book that's picked (details()), not all five.
+            cand["details"] = {"type": "book", "id": doc["key"]}
     return out
 
 
@@ -245,12 +276,21 @@ def books_by_isbns(isbns, batch_size=20, pause=0.3) -> dict[str, dict]:
         except MetadataError:
             details = {}
         years = _first_published_many(chunk)
+        works: dict[str, str | None] = {}   # several editions of one book share its description
         for isbn in chunk:
             key = f"ISBN:{isbn}"
             if key in data:
+                edition = (details.get(key) or {}).get("details") or {}
+                synopsis = clean_description(edition.get("description"))
+                work = ((edition.get("works") or [{}])[0] or {}).get("key")
+                if not synopsis and work:
+                    if work not in works:
+                        if works and pause:
+                            time.sleep(pause / 2)
+                        works[work] = work_description(work)
+                    synopsis = works[work]
                 found[isbn] = parse_openlibrary_book(
-                    data[key], isbn, first_published=years.get(isbn),
-                    details=(details.get(key) or {}).get("details"))
+                    data[key], isbn, first_published=years.get(isbn), details=edition, synopsis=synopsis)
     return found
 
 
@@ -279,7 +319,7 @@ def _first_published_many(isbns) -> dict[str, int]:
 
 
 def books_by_title(query: str, limit=5) -> list[dict]:
-    fields = "title,subtitle,author_name,first_publish_year,isbn,subject,publisher,number_of_pages_median,cover_i"
+    fields = "key,title,subtitle,author_name,first_publish_year,isbn,subject,publisher,number_of_pages_median,cover_i"
     return parse_openlibrary_search(
         _http(f"{OPENLIBRARY}/search.json", {"q": query, "limit": limit, "fields": fields}))
 
@@ -506,8 +546,9 @@ def parse_tmdb_movie(d: dict) -> dict:
         creator=", ".join(directors) or None,
         year=_year(d.get("release_date")),
         genre=", ".join(g["name"] for g in d.get("genres", [])) or None,
-        notes=d.get("overview") or None,
-        extra={"composer": ", ".join(dict.fromkeys(composers)) or None,
+
+        extra={"synopsis": d.get("overview") or None,
+               "composer": ", ".join(dict.fromkeys(composers)) or None,
                "runtime": f"{d['runtime']} min" if d.get("runtime") else None,
                "rating": rating,
                "cast": ", ".join(c["name"] for c in credits.get("cast", [])[:6]) or None,
@@ -555,8 +596,9 @@ def parse_igdb_game(g: dict) -> dict:
         creator=", ".join(devs) or None,
         year=datetime.fromtimestamp(ts, timezone.utc).year if ts else None,
         genre=", ".join(x["name"] for x in g.get("genres", [])) or None,
-        notes=g.get("summary") or None,
-        extra={"platform": ", ".join(p["name"] for p in g.get("platforms", [])) or None,
+
+        extra={"synopsis": g.get("summary") or None,
+               "platform": ", ".join(p["name"] for p in g.get("platforms", [])) or None,
                "publisher": ", ".join(pubs) or None,
                "igdb_id": g.get("id"),
                "cover_url": f"https://images.igdb.com/igdb/image/upload/t_cover_big/{cover}.jpg" if cover else None},
@@ -669,8 +711,8 @@ def parse_wikidata_movie(e: dict, labels: dict, summary: dict | None = None) -> 
         creator=", ".join(names("P57")) or None,
         year=_first_year(e),
         genre=", ".join(dict.fromkeys(_genre_name(g, "movie") for g in names("P136", 3))) or None,
-        notes=_summary_text(summary),
-        extra={"composer": ", ".join(names("P86")) or None,
+        extra={"synopsis": _summary_text(summary),
+               "composer": ", ".join(names("P86")) or None,
                "runtime": runtime,
                "rating": (names("P1657", 1) or [None])[0],
                "cast": ", ".join(names("P161", 6)) or None,
@@ -687,8 +729,8 @@ def parse_wikidata_game(e: dict, labels: dict, summary: dict | None = None) -> d
         creator=", ".join(names("P178")) or None,
         year=_first_year(e),
         genre=", ".join(dict.fromkeys(_genre_name(g, "game") for g in names("P136", 3))) or None,
-        notes=_summary_text(summary),
-        extra={"designer": ", ".join(names("P287")) or None,
+        extra={"synopsis": _summary_text(summary),
+               "designer": ", ".join(names("P287")) or None,
                "publisher": ", ".join(names("P123")) or None,
                "platform": ", ".join(names("P400")) or None,
                "wikidata_id": e.get("id"),
@@ -1016,7 +1058,10 @@ def by_product(media_type: str, code: str, limit=5) -> list[dict]:
 
 
 def details(media_type: str, ident: str) -> dict:
-    """Full details for a search result that was listed briefly (currently: albums)."""
+    """More details for a search result that was listed briefly: an album's track list and label,
+    or a book's synopsis. A book's answer holds only what's new; the form adds it to the result."""
+    if media_type == "book":
+        return _candidate("book", None, "Open Library", extra={"synopsis": work_description(ident)})
     if media_type == "music":
         if str(ident).startswith("discogs:"):
             return discogs_details(ident.split(":", 1)[1])

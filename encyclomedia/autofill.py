@@ -2,8 +2,8 @@
 Fill in books' details from their ISBNs (Open Library), e.g. right after a CSV import.
 
 Only blank fields are filled: anything already in the catalog (or in the CSV) is
-kept. Filled in when available: author, first-published year, format, cover,
-edition, edition year, publisher and page count. Genres are left alone, because
+kept. Filled in when available: author, first-published year, format, cover, subtitle,
+synopsis, edition, edition year, publisher and page count. Genres are left alone, because
 Open Library's subject lists are long and mixed ("Accessible book", "Fiction",
 "Large type books") and better chosen by you.
 """
@@ -15,10 +15,10 @@ from . import metadata
 
 # Fields copied from a lookup when the item's own value is blank.
 CORE_FILL = ("creator", "year", "format")
-EXTRA_FILL = ("subtitle", "cover_url", "edition", "edition_year", "publisher", "pages")
-# Many books have no subtitle, so a blank one only counts as "missing" until the book's
-# ISBN has been looked up once.
-ONCE_FILL = ("subtitle",)
+EXTRA_FILL = ("subtitle", "synopsis", "cover_url", "edition", "edition_year", "publisher", "pages")
+# Many books have no subtitle, and Open Library has no synopsis for some, so a blank one only
+# counts as "missing" until the book's ISBN has been looked up once.
+ONCE_FILL = ("subtitle", "synopsis")
 
 
 @dataclass

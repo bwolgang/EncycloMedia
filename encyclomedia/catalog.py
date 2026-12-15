@@ -33,7 +33,7 @@ from . import covers, genre_tree
 from .duplicates import DuplicateIndex, item_code, text_key
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 MEDIA_TYPES = ("book", "music", "movie", "game")
 
@@ -79,12 +79,17 @@ TITLE_FIELDS = {"book": ("subtitle",), "music": (), "movie": (), "game": ()}
 # Type-specific fields, stored in the JSON `extra` column.
 # Credit fields come first so CSV exports and forms list them together.
 EXTRA_FIELDS = {
-    "book": (*CREDIT_FIELDS["book"], "subtitle", "isbn", "edition_year", "publisher", "pages", "series", "cover_url"),
+    "book": (*CREDIT_FIELDS["book"], "subtitle", "isbn", "edition_year", "publisher", "pages", "series", "synopsis",
+             "cover_url"),
     "music": (*CREDIT_FIELDS["music"], "barcode", "catalog_number", "country", "edition_year", "tracklist", "discs",
               "discogs_id", "cover_url"),
-    "movie": (*CREDIT_FIELDS["movie"], "upc", "runtime", "rating", "cast", "cover_url"),
-    "game": (*CREDIT_FIELDS["game"], "platform", "publisher", "players", "barcode", "cover_url"),
+    "movie": (*CREDIT_FIELDS["movie"], "upc", "runtime", "rating", "cast", "synopsis", "cover_url"),
+    "game": (*CREDIT_FIELDS["game"], "platform", "publisher", "players", "barcode", "synopsis", "cover_url"),
 }
+
+
+# Media types with a Synopsis field.
+SYNOPSIS_TYPES = tuple(t for t, fields in EXTRA_FIELDS.items() if "synopsis" in fields)
 
 
 def split_names(value) -> list[str]:
@@ -388,9 +393,28 @@ class Catalog:
                     "ON CONFLICT (media_type, key) DO UPDATE SET top_level = 1, "
                     "description = COALESCE(description, excluded.description) WHERE user_set = 0",
                     (t, genre_key(name), name, desc))
+        if version < 6:
+            self._move_wikipedia_summaries()
         if version < SCHEMA_VERSION:
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
+
+    # Exactly what auto-fill wrote: one paragraph, a blank line, then the credit. Anything else in
+    # the notes means you've written there too, so they stay put.
+    _WIKIPEDIA_SUMMARY = re.compile(r"\A[^\n]+\n\n\(Summary from Wikipedia\)\s*\Z")
+
+    def _move_wikipedia_summaries(self):
+        """Before version 6 there was no Synopsis field, and auto-fill put a film's or game's
+        Wikipedia summary in Notes. Those notes are recognisable (they end with the credit line
+        auto-fill added), so they move to Synopsis. Notes you wrote yourself stay where they are."""
+        for row in self.conn.execute("SELECT id, notes, extra FROM items WHERE media_type IN ('movie', 'game') "
+                                     "AND notes LIKE '%(Summary from Wikipedia)%'").fetchall():
+            extra = json.loads(row["extra"] or "{}")
+            if extra.get("synopsis") or not self._WIKIPEDIA_SUMMARY.match(row["notes"]):
+                continue
+            extra["synopsis"] = row["notes"].strip()
+            self.conn.execute("UPDATE items SET notes = NULL, extra = ?, extra_text = ? WHERE id = ?",
+                              (json.dumps(extra), _flatten_extra(extra), row["id"]))
 
     # ------------------------------------------------------------------ genres (internal)
     def _resolve_genres(self, value) -> builtins.list[tuple[int, str]]:
@@ -1443,7 +1467,8 @@ class Catalog:
     BULK_ACTIONS = {
         "location": "Set location", "origin": "Set origin", "format": "Set format",
         "condition": "Set condition notes", "add_genres": "Add genres", "remove_genre": "Remove a genre",
-        "add_tags": "Add tags", "remove_tag": "Remove a tag", "collect": "Add to a collection", "delete": "Delete",
+        "add_tags": "Add tags", "remove_tag": "Remove a tag", "collect": "Add to a collection",
+        "notes_to_synopsis": "Move notes to synopsis", "delete": "Delete",
     }
 
     def bulk_update(self, ids, action, value="") -> int:
@@ -1463,6 +1488,16 @@ class Catalog:
             found = self.collection_by_name(value)
             cid = found["id"] if found else self.create_collection(value)
             return sum(self.add_to_collection(cid, it["id"]) for it in items)
+        if action == "notes_to_synopsis":
+            # For summaries that earlier versions' auto-fill put in Notes (from TMDB or IGDB).
+            # Albums have no synopsis, and an item that already has one is left alone.
+            changed = 0
+            for it in items:
+                if it["media_type"] in SYNOPSIS_TYPES and (it.get("notes") or "").strip() \
+                        and not it["extra"].get("synopsis"):
+                    self.update(it["id"], notes="", extra={**it["extra"], "synopsis": it["notes"].strip()})
+                    changed += 1
+            return changed
         if action in ("add_genres", "remove_genre", "add_tags", "remove_tag") and not value:
             raise ValueError("Enter the genre or tag." if "genre" in action else "Enter the tags.")
         changed = 0

@@ -343,7 +343,7 @@ def test_movies_and_games_look_up_on_wikipedia_without_keys(monkeypatch):
     assert dune["extra"]["cast"] == "Timothée Chalamet, Rebecca Ferguson, Oscar Isaac"
     assert dune["extra"]["rating"] == "PG-13" and dune["extra"]["wikidata_id"] == "Q21"
     assert dune["extra"]["cover_url"] == "https://upload.wikimedia.org/Dune_poster.jpg"
-    assert dune["notes"].endswith("(Summary from Wikipedia)")
+    assert dune["extra"]["synopsis"].endswith("(Summary from Wikipedia)") and not dune["notes"]
     assert films[1]["creator"] == "David Lynch" and "cover_url" not in films[1]["extra"]   # no article: still found
     assert all("User-Agent" not in (c[1]) for c in calls)
 
@@ -2578,7 +2578,7 @@ def test_music_details_come_from_the_original_release(monkeypatch, quick_musicbr
     assert not ({"barcode", "edition_year", "discs"} & set(aja["extra"])) and aja["format"] is None
     assert "details" not in aja
     with pytest.raises(metadata.MetadataError):
-        metadata.details("book", "x")
+        metadata.details("movie", "x")
 
 
 def test_music_query_handles_artist_and_title_together():
@@ -2651,7 +2651,7 @@ def test_web_lookup_details(tmp_path, monkeypatch, quick_musicbrainz):
     client = app.test_client()
     data = client.get("/api/lookup/details?type=music&id=rg-aja").get_json()
     assert data["result"]["extra"]["tracklist"].startswith("Black Cow")
-    assert client.get("/api/lookup/details?type=book&id=x").status_code == 502
+    assert client.get("/api/lookup/details?type=game&id=x").status_code == 502
 
 
 # ---------------------------------------------------------------- copies of the same work
@@ -3420,3 +3420,105 @@ def test_lookups_trust_certifi_certificates(monkeypatch):
     with pytest.raises(metadata.MetadataError, match="Couldn't confirm that openlibrary.org is genuine"):
         metadata._http("https://openlibrary.org/api/books")
     assert seen["context"] is context
+
+
+# ---------------------------------------------------------------- synopsis
+def test_summaries_go_to_synopsis_not_notes():
+    movie = metadata.parse_tmdb_movie({"id": 1, "title": "Arrival", "overview": "Linguist meets aliens."})
+    game = metadata.parse_igdb_game({"id": 2, "name": "Hades", "summary": "Escape the underworld."})
+    assert movie["extra"]["synopsis"] == "Linguist meets aliens." and not movie["notes"]
+    assert game["extra"]["synopsis"] == "Escape the underworld." and not game["notes"]
+    from encyclomedia.catalog import EXTRA_FIELDS
+    assert "synopsis" in EXTRA_FIELDS["book"] and "synopsis" not in EXTRA_FIELDS["music"]
+
+
+def test_open_library_synopsis(monkeypatch):
+    calls = []
+    work_text = {"type": "/type/text", "value": "Paul Atreides goes to [Arrakis][1].\r\n\r\n----------\r\n"
+                                                 "Also in: [Dune Saga](/works/OL9W)\r\n\r\n[1]: https://x.org"}
+
+    def fake(url, params=None, **kw):
+        calls.append(url)
+        if url.endswith("/works/OL893415W.json"):
+            return {"key": "/works/OL893415W", "description": work_text}
+        if url.endswith("/api/books") and params["jscmd"] == "data":
+            return {f"ISBN:{i}": {"title": "Dune"} for i in params["bibkeys"].replace("ISBN:", "").split(",")}
+        if url.endswith("/api/books"):     # jscmd=details: which work each edition belongs to
+            return {"ISBN:9780441013593": {"details": {"works": [{"key": "/works/OL893415W"}]}},
+                    "ISBN:9780340960196": {"details": {"works": [{"key": "/works/OL893415W"}]}},
+                    "ISBN:9780593099322": {"details": {"description": "This edition's own blurb.",
+                                                       "works": [{"key": "/works/OL893415W"}]}}}
+        if url.endswith("/search.json"):
+            return {"docs": [{"key": "/works/OL893415W", "title": "Dune", "author_name": ["Frank Herbert"]}]}
+        raise AssertionError(url)
+    monkeypatch.setattr(metadata, "_http", fake)
+    found = metadata.books_by_isbns(["9780441013593", "9780340960196", "9780593099322"], pause=0)
+    assert found["9780441013593"]["extra"]["synopsis"] == "Paul Atreides goes to Arrakis."   # footer and links gone
+    assert found["9780340960196"]["extra"]["synopsis"] == "Paul Atreides goes to Arrakis."
+    assert found["9780593099322"]["extra"]["synopsis"] == "This edition's own blurb."         # the edition's first
+    assert sum(u.endswith("OL893415W.json") for u in calls) == 1                              # one work: one fetch
+    # A title search lists books without fetching every synopsis; picking one fetches its own.
+    listed = metadata.books_by_title("dune")[0]
+    assert "synopsis" not in listed["extra"] and listed["details"] == {"type": "book", "id": "/works/OL893415W"}
+    assert metadata.details("book", "/works/OL893415W")["extra"]["synopsis"].startswith("Paul Atreides")
+    assert metadata.work_description("../../etc/passwd") is None                             # only work keys
+
+
+def test_isbn_autofill_adds_synopsis_once(cat):
+    book = cat.add("book", "Dune", extra={"isbn": "9780441013593"})
+    cand = metadata._candidate("book", "Dune", "Open Library", creator="Frank Herbert",
+                               extra={"synopsis": "Spice and sandworms."})
+    autofill.autofill_books(cat, [book], lookup=lambda isbns: {i: cand for i in isbns})
+    assert cat.get(book)["extra"]["synopsis"] == "Spice and sandworms." and not cat.get(book)["notes"]
+    # Open Library had nothing for this one: it isn't looked up again and again.
+    other = cat.add("book", "Obscure", extra={"isbn": "9780340960196"})
+    everything_but = metadata._candidate("book", "Obscure", "OL", creator="A", year=1999, format="Paperback",
+                                         extra={"cover_url": "https://x/c.jpg", "edition": "1st", "edition_year": 1999,
+                                                "publisher": "P", "pages": 100})
+    autofill.autofill_books(cat, [other], lookup=lambda isbns: {i: everything_but for i in isbns})
+    assert other not in autofill.books_needing_details(cat)
+
+
+def test_old_wikipedia_summaries_move_to_synopsis(tmp_path):
+    db = tmp_path / "old.db"
+    c = Catalog(db)
+    summary = "Dune is a 2021 film.\n\n(Summary from Wikipedia)"
+    film = c.add("movie", "Dune", notes=summary)
+    mine = c.add("movie", "Arrival", notes="Watched with Chris.\n\nDune is a film.\n\n(Summary from Wikipedia)")
+    own = c.add("game", "Hades", notes="Beat it on hard mode")
+    book = c.add("book", "Dune", notes=summary)                 # only films and games were filled this way
+    c.conn.execute("PRAGMA user_version = 5")
+    c.conn.commit()
+    c.conn.close()
+    c = Catalog(db)                                              # opening it upgrades the catalog
+    assert c.get(film)["extra"]["synopsis"] == summary and c.get(film)["notes"] is None
+    assert c.get(mine)["notes"].startswith("Watched with Chris") and "synopsis" not in c.get(mine)["extra"]
+    assert c.get(own)["notes"] == "Beat it on hard mode" and c.get(book)["notes"] == summary
+    assert [it["id"] for it in c.search("2021 film", semantic=False)][:1] == [film]   # still searchable
+
+
+def test_bulk_move_notes_to_synopsis(cat):
+    film = cat.add("movie", "Arrival", notes="A linguist decodes an alien language.")
+    has = cat.add("game", "Hades", notes="My notes", extra={"synopsis": "Already here"})
+    album = cat.add("music", "Aja", notes="Gatefold sleeve")
+    assert cat.bulk_update([film, has, album], "notes_to_synopsis") == 1
+    assert cat.get(film)["extra"]["synopsis"].startswith("A linguist") and cat.get(film)["notes"] is None
+    assert cat.get(has)["notes"] == "My notes" and cat.get(album)["notes"] == "Gatefold sleeve"
+
+
+def test_synopsis_on_the_pages(client):
+    item = client.application.config["DB_PATH"]
+    c = Catalog(item)
+    film = c.add("movie", "Arrival", notes="Lent to Sam once", extra={"synopsis": "A linguist decodes an alien language."})
+    page = client.get(f"/item/{film}").get_data(as_text=True)
+    assert "<h2>Synopsis</h2>" in page and page.index("<h2>Synopsis</h2>") < page.index("<h2>Notes</h2>")
+    assert page.count("A linguist decodes") == 1                # not repeated in the details table
+    form = client.get(f"/item/{film}/edit").get_data(as_text=True)
+    assert form.count('name="extra__synopsis"') == 3            # books, movies and games; not music
+    assert "A linguist decodes an alien language.</textarea>" in form
+    assert "synopsis" in client.get("/export.csv?type=movie").get_data(as_text=True).splitlines()[0]
+    wiki = c.add("game", "Hades", extra={"synopsis": "Escape the underworld.\n\n(Summary from Wikipedia)"})
+    page = client.get(f"/item/{wiki}").get_data(as_text=True)
+    assert '<p class="synopsis">Escape the underworld.</p>' in page and "synopsis-credit" in page
+    page = client.get("/movies").get_data(as_text=True)
+    assert '<option value="notes_to_synopsis">Move notes to synopsis</option>' in page

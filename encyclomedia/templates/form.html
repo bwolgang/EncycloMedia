@@ -184,8 +184,10 @@
       <div class="grid">
         {% for f in EXTRA_FIELDS[t] if f != 'cover_url' and f not in CREDIT_FIELDS[t] and f not in TITLE_FIELDS[t] %}
           {% set val = item.extra.get(f, '') if item.media_type == t else '' %}
-          <label class="{{ 'full' if f in ('tracklist', 'cast', 'cover_url') }}">{{ label(f) }}
+          <label class="{{ 'full' if f in ('tracklist', 'cast', 'cover_url', 'synopsis') }}">{{ label(f) }}
             {% if f == 'tracklist' %}<textarea name="extra__{{ f }}">{{ val }}</textarea>
+            {% elif f == 'synopsis' %}<textarea name="extra__{{ f }}" rows="5" class="synopsis"
+              placeholder="What it's about. Auto-fill adds one when it can find it.">{{ val }}</textarea>
             {% else %}<input name="extra__{{ f }}" value="{{ val }}">{% endif %}
           </label>
         {% endfor %}
@@ -533,19 +535,22 @@ async function lookup() {
 async function choose(c, button) {
   if (!c.details) return fill(c);
   const msg = document.getElementById('lookupMsg');
-  msg.textContent = `Getting the track list and details from ${c.source}…`;
+  msg.textContent = c.media_type === 'book' ? `Getting the synopsis from ${c.source}…`
+                                            : `Getting the track list and details from ${c.source}…`;
   document.querySelectorAll('#cands button').forEach(b => b.disabled = true);
   try {
     const res = await fetch(`{{ url_for('api.api_lookup_details') }}?type=${c.details.type}&id=${encodeURIComponent(c.details.id)}`);
     const data = await res.json();
     if (data.error) { fill(c); msg.textContent = `Filled the basics. ${data.error}`; return; }
-    fill(data.result);
+    // The details add to what the list already had (a book's synopsis, an album's track list).
+    const known = o => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v != null && v !== ''));
+    fill({...c, ...known(data.result), extra: {...(c.extra || {}), ...known(data.result.extra)}});
   } catch (e) { fill(c); msg.textContent = 'Filled the basics; the full details could not be fetched.'; }
   finally { document.querySelectorAll('#cands button').forEach(b => b.disabled = false); }
 }
 
 function fill(c) {
-  for (const k of ['title', 'creator', 'year', 'format', 'notes']) {
+  for (const k of ['title', 'creator', 'year', 'format']) {   // never Notes: that's yours
     if (c[k] != null && c[k] !== '') form.elements[k].value = c[k];
   }
   if (c.genre) { genres = []; addGenres(c.genre); }

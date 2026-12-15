@@ -470,7 +470,7 @@
     const n = items();
     count.textContent = n;
     const a = action.value;
-    value.hidden = !a || a === 'delete';
+    value.hidden = !a || a === 'delete' || a === 'notes_to_synopsis';
     value.placeholder = HINTS[a] || '';
     apply.disabled = !n || !a;
     apply.textContent = a === 'delete' ? `Delete ${n}` : 'Apply';

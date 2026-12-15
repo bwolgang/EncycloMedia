@@ -89,6 +89,8 @@
   ol.tracks li { counter-increment: t; padding: 5px 0; border-bottom: 1px dashed var(--line); break-inside: avoid; }
   ol.tracks li::before { content: counter(t) "."; display: inline-block; width: 28px; color: var(--muted);
                          font-variant-numeric: tabular-nums; }
+  .synopsis { white-space: pre-wrap; margin: 0; line-height: 1.6; max-width: 72ch; }
+  .synopsis-credit { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
   .notes { white-space: pre-wrap; background: var(--panel); border-left: 3px solid var(--accent);
            padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 0; }
   .stamp { font-size: 12px; color: var(--muted); }
@@ -219,6 +221,20 @@
         {% for g in item.genres %}<a class="chip" href="{{ browse_url({'type': t, 'genre': g}) }}"
            title="{{ TYPE_TITLE[t] }} in {{ g }}">{{ g }}</a>{% endfor %}
       </div>
+    {% endif %}
+
+    {% if item.extra.synopsis %}
+      <section class="synopsis-section">
+        <h2>Synopsis</h2>
+        {% set credit = '(Summary from Wikipedia)' %}
+        {% set text = item.extra.synopsis|string %}
+        {% if text.rstrip().endswith(credit) %}
+          <p class="synopsis">{{ text.rstrip()[:-(credit|length)].rstrip() }}</p>
+          <p class="synopsis-credit">Summary from Wikipedia</p>
+        {% else %}
+          <p class="synopsis">{{ text }}</p>
+        {% endif %}
+      </section>
     {% endif %}
 
     {% if credits|length > 1 %}

@@ -2,4 +2,4 @@
 from .catalog import COPY_FIELDS, CORE_FIELDS, CREDIT_FIELDS, EXTRA_FIELDS, MEDIA_TYPES, Catalog
 
 __all__ = ["Catalog", "MEDIA_TYPES", "CORE_FIELDS", "COPY_FIELDS", "CREDIT_FIELDS", "EXTRA_FIELDS"]
-__version__ = "2.7.1"
+__version__ = "2.8.0"

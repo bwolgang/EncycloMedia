@@ -15,7 +15,8 @@ bp = Blueprint("bulk", __name__)
 
 DONE = {"location": "Set the location of", "origin": "Set the origin of", "format": "Set the format of",
         "condition": "Set the condition notes of", "add_genres": "Added genres to", "remove_genre": "Removed the genre from",
-        "add_tags": "Added tags to", "remove_tag": "Removed the tag from", "collect": "Added", "delete": "Deleted"}
+        "add_tags": "Added tags to", "remove_tag": "Removed the tag from", "collect": "Added",
+        "notes_to_synopsis": "Moved the notes to Synopsis for", "delete": "Deleted"}
 
 
 def back_url() -> str:

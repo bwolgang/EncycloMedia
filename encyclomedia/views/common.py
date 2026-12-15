@@ -43,7 +43,7 @@ CREDIT_PHRASE = {"book": "by", "music": "by", "movie": "Directed by", "game": "D
 
 # Fields that get their own section on the details page rather than a table row.
 LIST_FIELDS = {"tracklist": ";", "cast": ","}
-HIDDEN_FIELDS = {"cover_url", "subtitle", "discogs_id"}  # the cover and subtitle have their own places
+HIDDEN_FIELDS = {"cover_url", "subtitle", "discogs_id", "synopsis"}   # shown in their own places  # the cover and subtitle have their own places
 
 
 def detail_rows(item: dict) -> list[tuple[str, str]]:

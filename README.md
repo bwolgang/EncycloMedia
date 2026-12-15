@@ -258,6 +258,7 @@ page** ticks what you can see and **Select all 2,345** takes in every page. The 
   what you already use;
 - **Add genres** (several at once, comma separated) or **Remove a genre**; **Add tags** or **Remove a tag**;
 - **Add to a collection** (type a new name to start one);
+- **Move notes to synopsis**, for summaries older versions' auto-fill put in Notes (see Synopsis);
 - **Delete**. A backup is made first ("Before a bulk delete" on the Backups page), so a mistake can be undone.
 
 You stay in Select mode afterwards, so you can carry on; **Done** leaves it.
@@ -334,11 +335,11 @@ Each media type has its own credit fields. The main credit is shown first:
 Every item has title, creator, year, genre, format, tags and notes. Each type also has its own fields,
 stored as JSON and included in search:
 
-- **book**: illustrator, subtitle, isbn, edition_year, publisher, pages, series
+- **book**: illustrator, subtitle, isbn, edition_year, publisher, pages, series, synopsis
 - **music**: performers, label (record label), barcode, catalog_number, country (of that pressing), edition_year,
   tracklist, discs, discogs_id (your pressing on Discogs)
-- **movie**: composer, upc, runtime, rating, cast
-- **game**: designer, platform, publisher, players, barcode
+- **movie**: composer, upc, runtime, rating, cast, synopsis
+- **game**: designer, platform, publisher, players, barcode, synopsis
 
 `year` is always the **original** release: when the book was first published or the album first
 came out. `edition_year` is when your particular copy was printed or pressed, for example a 2012
@@ -498,7 +499,7 @@ Every media type works without any setup:
     queues its requests one at a time, waits and retries if refused, and remembers recent answers for 10
     minutes. If MusicBrainz is busy anyway, you'll see a message asking you to try again in a few seconds.
 - **Movies and games from Wikipedia** come with:
-  - title, year, genres and a short summary (copied into Notes, marked "Summary from Wikipedia");
+  - title, year, genres and a short summary for **Synopsis** (credited "Summary from Wikipedia");
   - the poster or cover art from the Wikipedia article;
   - for movies: director, composer, cast (first six), runtime and US rating;
   - for games: game studio, game designer, publisher and platforms.
@@ -531,9 +532,30 @@ subtitle is already part of the title you typed, it leaves the Subtitle field bl
 subtitle, so a book is looked up for one only once: after that, a blank subtitle doesn't keep it on the
 "needs details" list. Changing its ISBN gets it looked up again.
 
+### Synopsis
+Books, movies and games have a **Synopsis** field for what the work is about, so **Notes** stays yours (who
+gave it to you, a signed copy, memories). On the item's page, the synopsis sits near the top, above the credits.
+
+- **Auto-fill fills it in** and never touches Notes:
+  - books: the description from Open Library. It's often kept on the book in general (its "work") rather than
+    on your edition, so EncycloMedia looks there too, and tidies away Open Library's link markup and footers.
+    For a title search, it's fetched for the book you pick;
+  - movies and games: the summary from Wikipedia (credited "Summary from Wikipedia" in small print), or the
+    overview from TMDB or IGDB when you've added their keys.
+- **Fill in from ISBNs** (and importing a CSV) fills in a blank synopsis too. Open Library has none for some
+  books, so a book is only looked up for one once, like the subtitle.
+- **Summaries from before Synopsis existed:** older versions put a film's or game's summary in Notes.
+  - Those that came from Wikipedia moved to Synopsis by themselves, but only where the notes were exactly what
+    auto-fill wrote. If you'd added your own words, nothing moved.
+  - TMDB and IGDB overviews look like anything else you might type, so move those yourself: on the Movies
+    or Games page, click **Select**, tick the items, and choose **Move notes to synopsis**. Items that already
+    have a synopsis, and albums, are left alone.
+- Synopses are searchable and have a CSV column, `synopsis`.
+
 #### Filling in books from their ISBNs
 When you import a CSV, every book with an `isbn` is looked up on Open Library, and its **blank** fields are
-filled in: subtitle, cover, author, first-published year, format, edition, edition year, publisher and page count.
+filled in: subtitle, synopsis, cover, author, first-published year, format, edition, edition year, publisher and
+page count.
 Values from your CSV are always kept. Genres aren't filled in, because Open Library's subject lists are
 long and mixed.
 
