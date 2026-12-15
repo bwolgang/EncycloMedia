@@ -15,6 +15,14 @@ from encyclomedia.web import create_app
 
 
 # --------------------------------------------------------------------------- fixtures
+@pytest.fixture(autouse=True)
+def no_update_checks(monkeypatch):
+    """Tests never ask GitHub for releases; the update tests below opt in with their own stubs."""
+    from encyclomedia import updates
+    monkeypatch.setattr(updates, "check_in_background", lambda db_path: False)
+    monkeypatch.setattr(updates, "fetch_latest", lambda: None)
+
+
 class FakeEmbedder:
     """Stand-in for a sentence-transformer: words that share a 'concept' get similar
     vectors, so we can test meaning-based matching without downloading a model."""
@@ -3730,3 +3738,158 @@ def test_tv_on_the_web_pages(cat):
     assert client.get("/genres?type=tv").status_code == 200
     from encyclomedia.views.common import part_type_guess
     assert part_type_guess("Season 3 DVD", "movie") == "tv" and part_type_guess("DVD", "tv") == "movie"
+
+
+# --------------------------------------------------------------------------- update notices
+
+from encyclomedia import __version__, updates  # noqa: E402
+
+RELEASE = {"tag_name": "v99.0.0", "html_url": "https://github.com/bwolgang/EncycloMedia/releases/tag/v99.0.0",
+           "draft": False, "prerelease": False, "published_at": "2027-01-05T12:00:00Z",
+           "assets": [{"name": f"EncycloMedia-99.0.0-{p}.zip", "browser_download_url": f"https://dl/{p}.zip"}
+                      for p in ("Linux", "macOS-AppleSilicon", "macOS-Intel", "Windows")]}
+
+
+def test_version_comparison():
+    assert updates.parse_version("v2.10.0") == (2, 10, 0) and updates.parse_version("3.0.0-beta") is None
+    assert updates.is_newer("v2.10.0", "2.9.0") and not updates.is_newer("2.9.0", "2.10.0")
+    assert not updates.is_newer("2.9", "2.9.0") and updates.is_newer("2.9.0.1", "2.9")
+    assert not updates.is_newer("nonsense", "2.9.0") and not updates.is_newer(__version__)
+
+
+def test_the_download_is_the_zip_for_this_computer():
+    assert updates.platform_name("win32", "AMD64") == "Windows"
+    assert updates.platform_name("linux", "x86_64") == "Linux"
+    assert updates.platform_name("darwin", "arm64") == "macOS-AppleSilicon"
+    assert updates.parse_release(RELEASE, packaged=True, system="win32")["download"] == "https://dl/Windows.zip"
+    mac = updates.parse_release(RELEASE, packaged=True, system="darwin", machine="arm64")
+    assert mac == {"version": "99.0.0", "page": RELEASE["html_url"], "download": "https://dl/macOS-AppleSilicon.zip",
+                   "published": "2027-01-05"}
+    # Run from source, there's no app to download: the link goes to the release page.
+    assert updates.parse_release(RELEASE, packaged=False, system="win32")["download"] == RELEASE["html_url"]
+    assert updates.parse_release({**RELEASE, "prerelease": True}) is None
+    assert updates.parse_release({**RELEASE, "tag_name": "nightly"}) is None
+
+
+def test_it_checks_once_a_day(cat):
+    now = datetime(2027, 1, 10, 12, 0)
+    assert updates.due({}, now)
+    assert not updates.due({"update_checked_at": "2027-01-10T08:00:00"}, now)
+    assert updates.due({"update_checked_at": "2027-01-09T11:00:00"}, now)
+    failed = {"update_checked_at": "2027-01-10T08:00:00", "update_failed": "1"}
+    assert updates.due(failed, now)                               # a failed check is retried after a few hours
+    assert not updates.due({"update_checks": "off"}, now)
+
+
+def test_a_check_is_remembered(cat, monkeypatch):
+    monkeypatch.setattr(updates, "fetch_latest", lambda: updates.parse_release(RELEASE, packaged=False))
+    assert updates.check(cat, now=datetime(2027, 1, 10, 12, 0))["version"] == "99.0.0"
+    saved = cat.settings()
+    assert saved["update_checked_at"] == "2027-01-10T12:00:00" and not updates.due(saved, datetime(2027, 1, 10, 13))
+    assert updates.notice(saved)["version"] == "99.0.0"
+    assert updates.notice({**saved, "update_dismissed": "99.0.0"}) is None     # "Not now"
+    assert updates.notice({**saved, "update_checks": "off"}) is None
+
+    def offline():
+        raise metadata.MetadataError("Could not reach api.github.com: no internet")
+    monkeypatch.setattr(updates, "fetch_latest", offline)
+    with pytest.raises(metadata.MetadataError):
+        updates.check(cat)
+    saved = cat.settings()
+    assert saved["update_failed"] == "1" and "no internet" in saved["update_error"]
+    assert updates.notice(saved)["version"] == "99.0.0"          # what was found before still stands
+
+
+def test_no_notice_when_up_to_date(cat):
+    cat.set_setting("update_latest", json.dumps({"version": __version__, "page": "p", "download": "d"}))
+    assert updates.notice(cat.settings()) is None
+
+
+def test_github_is_asked_for_the_latest_release(monkeypatch):
+    asked = []
+    monkeypatch.undo()   # the real fetch_latest, with GitHub's reply stubbed
+    monkeypatch.setattr(metadata, "_http", lambda url, **kw: asked.append((url, kw)) or RELEASE)
+    found = updates.fetch_latest()
+    assert asked[0][0] == "https://api.github.com/repos/bwolgang/EncycloMedia/releases/latest"
+    assert found["version"] == "99.0.0"
+
+    def no_releases(url, **kw):
+        raise metadata.MetadataError("api.github.com returned HTTP 404")
+    monkeypatch.setattr(metadata, "_http", no_releases)
+    assert updates.fetch_latest() is None
+
+
+def test_background_check(cat, monkeypatch):
+    monkeypatch.undo()
+    import threading
+    release = threading.Event()
+
+    def slow_fetch():
+        release.wait(5)
+        return updates.parse_release(RELEASE, packaged=False)
+    monkeypatch.setattr(updates, "fetch_latest", slow_fetch)
+    assert updates.check_in_background(cat.db_path)
+    assert not updates.check_in_background(cat.db_path)          # one at a time
+    release.set()
+    for t in threading.enumerate():
+        if t.name == "update-check":
+            t.join(5)
+    assert updates.notice(Catalog(cat.db_path).settings())["version"] == "99.0.0"
+    assert updates.check_in_background(cat.db_path)               # free again (and not due, so GitHub isn't asked)
+    for t in threading.enumerate():
+        if t.name == "update-check":
+            t.join(5)
+
+
+def test_update_notice_on_the_pages(cat, monkeypatch):
+    started = []
+    monkeypatch.setattr(updates, "check_in_background", lambda db: started.append(db) or True)
+    client = create_app(cat.db_path).test_client()
+    assert started                                               # checked when the app starts (never checked before)
+    assert "is available" not in client.get("/").get_data(as_text=True)
+    cat.set_setting("update_checked_at", datetime.now().isoformat(timespec="seconds"))
+    cat.set_setting("update_latest", json.dumps(updates.parse_release(RELEASE, packaged=True, system="win32")))
+    started.clear()
+    page = client.get("/movies").get_data(as_text=True)
+    assert not started                                           # not due again today
+    assert "Version 99.0.0 is available." in page and f"You have {__version__}." in page
+    assert 'href="https://dl/Windows.zip"' in page and "What's new" in page
+
+    resp = client.post("/updates/dismiss", data={"version": "99.0.0", "next": "/movies?"})
+    assert resp.status_code == 302 and resp.headers["Location"].rstrip("?").endswith("/movies")
+    assert "is available" not in client.get("/").get_data(as_text=True)
+    # A newer version still brings it back.
+    cat.set_setting("update_latest", json.dumps({**updates.parse_release(RELEASE, packaged=False), "version": "99.1.0"}))
+    assert "Version 99.1.0 is available." in client.get("/").get_data(as_text=True)
+    # A bad version is ignored, and only addresses on this site are followed afterwards.
+    assert client.post("/updates/dismiss", data={"version": "evil", "next": "//evil.com"}).headers[
+        "Location"] == "/"
+
+
+def test_updates_on_the_settings_page(cat, monkeypatch):
+    client = create_app(cat.db_path).test_client()
+    page = client.get("/settings").get_data(as_text=True)
+    assert "Check for new versions once a day" in page and "checked" in page and "Check now" in page
+
+    monkeypatch.setattr(updates, "fetch_latest", lambda: updates.parse_release(RELEASE, packaged=False))
+    page = client.post("/updates/check", follow_redirects=True).get_data(as_text=True)
+    assert "Version 99.0.0 is available" in page and "Last checked today at" in page
+
+    monkeypatch.setattr(updates, "fetch_latest", lambda: None)
+    cat.set_setting("update_latest", "")
+    page = client.post("/updates/check", follow_redirects=True).get_data(as_text=True)
+    assert f"You have the latest version ({__version__})" in page
+
+    def offline():
+        raise metadata.MetadataError("Could not reach api.github.com: offline")
+    monkeypatch.setattr(updates, "fetch_latest", offline)
+    page = client.post("/updates/check", follow_redirects=True).get_data(as_text=True)
+    assert "Couldn&#39;t check for updates" in page and "didn't get through" in page
+
+    page = client.post("/updates/settings", data={}, follow_redirects=True).get_data(as_text=True)
+    assert "Checking for updates is off" in page and "Check now" not in page
+    assert Catalog(cat.db_path).settings()["update_checks"] == "off"
+    cat.set_setting("update_latest", json.dumps(updates.parse_release(RELEASE, packaged=False)))
+    assert "is available" not in client.get("/").get_data(as_text=True)
+    client.post("/updates/settings", data={"update_checks": "on"})
+    assert "update_checks" not in Catalog(cat.db_path).settings()

@@ -63,8 +63,11 @@ Cmd+Shift+. in Finder to see files that start with a dot.)
 Back up both by copying them somewhere safe. "Export CSV" at the top of the page
 also saves your whole catalog as a spreadsheet.
 
-Updating to a newer version: replace the EncycloMedia app or folder with the new
+Updating to a newer version: EncycloMedia checks once a day and shows "Version
+X.Y.Z is available" with a Download link at the top of the page when there's a new
+one. Quit EncycloMedia, then replace the EncycloMedia app or folder with the new
 one. Your catalog is kept, because it lives in your home folder, not in the app.
+(Settings > Updates turns the daily check off.)
 
 
 GOOD TO KNOW

@@ -82,6 +82,7 @@ Use a new number for every release rather than moving an old tag. For a small fi
 | `templates/`, `static/` | The pages' HTML, and the barcode scanner (`static/scanner.js`, plus the ZXing library in `static/vendor/`) |
 | `backup.py` | Backups: making, listing, pruning and restoring them |
 | `network.py` | Phone access: the server for your home network, the PIN, and the checks on every request |
+| `updates.py` | Update notices: the daily check for a newer release on GitHub |
 | `__main__.py` | Command line interface |
 | `app.py` | Double-click launcher: starts the web interface and opens the browser |
 | `packaging/` | Builds the app for sharing (PyInstaller recipe, build scripts, icon, START HERE.txt) |
@@ -293,6 +294,23 @@ record while you're at the shelf, or to scan barcodes from the couch.
 - Also protected, phone access or not: forms can only be sent from EncycloMedia's own pages, so another website
   open in your browser can't change your catalog, and EncycloMedia only answers to IP addresses, `localhost` and
   local network names. Each catalog has its own random key for signing the sign-in cookie.
+
+### Updates
+Once a day, EncycloMedia asks GitHub for its newest release. When there's a newer version than the one you're
+running, every page shows **"Version X.Y.Z is available"** at the top:
+
+- **Download** gets the new version. In the double-click app, it's the zip for your computer (Windows, Linux,
+  or a Mac with Apple Silicon or Intel). Run from source, it opens the release page (use `git pull` instead).
+  **What's new** opens the release notes.
+- **Not now** hides the notice until an even newer version comes out.
+- The check runs in the background, so it never slows a page down. Without internet it quietly tries again a few
+  hours later. Only GitHub's public list of releases is fetched; nothing about your catalog is sent.
+- **Settings → Updates** shows your version, whether there's a newer one and when it last checked. **Check now**
+  asks straight away, and **Check for new versions once a day** turns the checks (and the notice) off and on.
+- Phones using phone access don't see the notice, since its download would be for the computer.
+
+To install an update, quit EncycloMedia and replace the old app with the new one. Your catalog lives in your home
+folder, not in the app, so it carries over.
 
 ### Backups
 Your whole catalog fits in one backup file: a zip holding every item, loan, collection, set and genre, your

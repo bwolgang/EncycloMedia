@@ -91,6 +91,13 @@
   .flash.remind { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-color: var(--warn-line);
                   background: var(--warn-bg); color: var(--warn-ink); }
   .flash.remind form { margin: 0; }
+  .flash.update { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; border-color: var(--accent); }
+  .flash.update .muted { color: var(--muted); font-size: 13px; }
+  .flash.update a:not(.btn) { font-size: 13px; color: var(--accent); }
+  .flash.update a.btn { padding: 4px 12px; font-size: 13px; text-decoration: none; font-weight: 600; }
+  .flash.update form { margin: 0 0 0 auto; }
+  .flash.update button.linkish { background: none; border: 0; padding: 0; font: inherit; font-size: 13px;
+    color: var(--muted); text-decoration: underline; cursor: pointer; }
   .flash.remind button { padding: 4px 12px; font-size: 13px; }
   .flash.remind a { font-size: 13px; color: inherit; }
   .muted { color: var(--muted); }
@@ -221,6 +228,14 @@
   {% for cat, msg in get_flashed_messages(with_categories=true) %}
     <div class="flash {{ cat }}">{{ msg }}</div>
   {% endfor %}
+  {% if update_notice %}
+    <div class="flash update" role="status"><b>Version {{ update_notice.version }} is available.</b>
+      <span class="muted">You have {{ app_version }}.</span>
+      <a class="btn primary" href="{{ update_notice.download }}" target="_blank" rel="noopener">Download</a>
+      {% if update_notice.download != update_notice.page %}<a href="{{ update_notice.page }}" target="_blank" rel="noopener">What's new</a>{% endif %}
+      <form method="post" action="{{ url_for('settings.dismiss_update') }}"><input type="hidden" name="version" value="{{ update_notice.version }}">
+        <input type="hidden" name="next" value="{{ request.full_path }}"><button type="submit" class="linkish">Not now</button></form></div>
+  {% endif %}
   {% if backup_reminder %}
     <div class="flash remind">{{ backup_reminder }}
       <form method="post" action="{{ url_for('backups.backup_now') }}"><button type="submit">Back up now</button></form>

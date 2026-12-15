@@ -7,6 +7,11 @@
   section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 18px; }
   section.panel h2 { font-size: 17px; margin: 0 0 4px; }
   section.panel > p { font-size: 14px; color: var(--muted); margin: 0 0 12px; max-width: 700px; }
+  .update-status .hint { color: var(--muted); font-size: 13px; }
+  .update-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 14px; }
+  .update-actions form { margin: 0; }
+  .update-actions label { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--ink); }
+  .update-actions input[type=checkbox] { width: auto; margin: 0; }
   table.sources { border-collapse: collapse; font-size: 14px; width: 100%; max-width: 620px; }
   table.sources td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
   table.sources tr:last-child td { border-bottom: 0; }
@@ -85,6 +90,31 @@
       your catalog, so choose one that isn't easy to guess. Some things (quitting, these settings, lookup keys,
       restoring backups) only work on this computer.</p>
   {% endif %}
+</section>
+
+<section class="panel" id="updates">
+  <h2>Updates</h2>
+  <p>Once a day, EncycloMedia asks GitHub for its newest release and tells you at the top of the page when
+    there's a newer version. Nothing about your catalog is sent.</p>
+  <p class="update-status" style="color:var(--ink)">
+    {% if not updates.enabled %}Checking for updates is off. You have version {{ app_version }}.
+    {% elif updates.newer %}<b>Version {{ updates.latest.version }} is available</b> (you have {{ app_version }}).
+      <a href="{{ updates.latest.download }}" target="_blank" rel="noopener">Download</a>{% if updates.latest.download != updates.latest.page %} ·
+      <a href="{{ updates.latest.page }}" target="_blank" rel="noopener">What's new</a>{% endif %}
+    {% elif updates.latest %}You have the latest version ({{ app_version }}).
+    {% else %}You have version {{ app_version }}.{% endif %}
+    {% if updates.enabled and updates.checked %}<span class="hint">Last checked {{ updates.checked }}.</span>{% endif %}
+    {% if updates.enabled and updates.error %}<br><span class="hint">The last check didn't get through: {{ updates.error }}
+      It will try again in a few hours.</span>{% endif %}
+  </p>
+  <div class="update-actions">
+    <form method="post" action="{{ url_for('settings.update_settings') }}">
+      <label><input type="checkbox" name="update_checks" value="on" {{ 'checked' if updates.enabled }}
+        onchange="this.form.submit()"> Check for new versions once a day</label>
+      <noscript><button type="submit">Save</button></noscript>
+    </form>
+    {% if updates.enabled %}<form method="post" action="{{ url_for('settings.check_updates') }}"><button type="submit">Check now</button></form>{% endif %}
+  </div>
 </section>
 
 <section class="panel">

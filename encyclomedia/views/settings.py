@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 
 from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for
 
-from .. import __version__, metadata, network
+from .. import __version__, backup, metadata, network, updates
 from ..catalog import MEDIA_TYPES
 from .common import catalog
 from .network import lan_info
@@ -31,7 +32,56 @@ def settings_page():
                            from_env={k: bool(os.environ.get(k, "").strip()) and not saved.get(k)
                                      for k in metadata.KEY_NAMES},
                            sources={t: metadata.source_for(t) for t in MEDIA_TYPES}, lan=lan_info(saved),
-                           min_pin=network.MIN_PIN)
+                           min_pin=network.MIN_PIN, updates=update_status(saved))
+
+
+def update_status(settings: dict) -> dict:
+    """What the Settings page says about updates."""
+    found = updates.latest(settings)
+    checked = None
+    if settings.get("update_checked_at"):
+        try:
+            when = datetime.fromisoformat(settings["update_checked_at"])
+            checked = f"{backup.describe_age(when)} at {when:%H:%M}"
+        except ValueError:
+            pass
+    return {"enabled": updates.enabled(settings), "latest": found, "checked": checked,
+            "newer": bool(found and updates.is_newer(found["version"])),
+            "error": settings.get("update_error") if settings.get("update_failed") else None}
+
+
+@bp.post("/updates/settings")
+def update_settings():
+    """Turn the daily check on or off."""
+    on = request.form.get("update_checks") == "on"
+    catalog().set_setting("update_checks", "" if on else "off")
+    flash("EncycloMedia will check for new versions once a day." if on else "Checking for updates is off.", "ok")
+    return redirect(url_for("settings.settings_page") + "#updates")
+
+
+@bp.post("/updates/check")
+def check_updates():
+    """Ask GitHub straight away."""
+    try:
+        found = updates.check(catalog())
+    except metadata.MetadataError as e:
+        flash(f"Couldn't check for updates: {e}", "error")
+    else:
+        if found and updates.is_newer(found["version"]):
+            flash(f"Version {found['version']} is available.", "ok")
+        else:
+            flash(f"You have the latest version ({__version__}).", "ok")
+    return redirect(url_for("settings.settings_page") + "#updates")
+
+
+@bp.post("/updates/dismiss")
+def dismiss_update():
+    """"Not now": hide the notice until a newer version than this one comes out."""
+    version = request.form.get("version", "")
+    if updates.parse_version(version):
+        catalog().set_setting("update_dismissed", version)
+    nxt = request.form.get("next", "")
+    return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("browse.index"))
 
 
 @bp.get("/api/ping")

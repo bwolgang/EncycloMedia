@@ -12,7 +12,7 @@ from datetime import datetime
 
 from flask import Flask, flash, g, redirect, request, url_for
 
-from . import __version__, backup, covers, metadata, network
+from . import __version__, backup, covers, metadata, network, updates
 from .catalog import (
     COPY_FIELDS,
     CREATOR_LABEL,
@@ -75,6 +75,8 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     network.install(app, settings["secret_key"])
     app.before_request(lambda: network.check_request(lambda: catalog().settings()))
     backup.auto_backup(app.config["DB_PATH"], settings)
+    if updates.due(settings):   # once a day: is there a newer version on GitHub?
+        updates.check_in_background(app.config["DB_PATH"])
 
     @app.context_processor
     def app_info():
@@ -111,6 +113,20 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
         except Exception:  # never let the reminder break a page
             pass
         return {}
+
+    @app.context_processor
+    def update_notice():
+        """"Version X.Y.Z is available" at the top of every page, on this computer (a phone
+        would be offered this computer's download). Left running for days, the app checks again."""
+        try:
+            if network.is_remote():
+                return {}
+            settings = catalog().settings()
+            if updates.due(settings):
+                updates.check_in_background(app.config["DB_PATH"])
+            return {"update_notice": updates.notice(settings)}
+        except Exception:  # never let the notice break a page
+            return {}
 
     @app.teardown_appcontext
     def _close(_exc):
