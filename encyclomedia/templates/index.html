@@ -13,7 +13,6 @@
   .copyline a { color: var(--muted); }
   .copyline a:hover { color: var(--accent); }
   .copyline a.out { color: var(--err); }
-  .copies-toggle { font-size: 13px; white-space: nowrap; margin-left: auto; }
   .setline { font-size: 12px; color: var(--muted); margin-top: 4px; }
   .setmark { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
              padding: 0 6px; border-radius: 4px; background: var(--ink); color: var(--bg); margin-right: 4px; vertical-align: 1px; }
@@ -25,14 +24,90 @@
   .page-head h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0; line-height: 1.1; }
   .page-head .stats { font-size: 14px; margin-top: 4px; }
   .page-head .actions { display: flex; gap: 8px; }
-  .search { display: grid; grid-template-columns: 1fr {{ '130px ' if not t }}170px auto auto; gap: 8px; margin-bottom: 10px; }
-  .meta { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 18px; font-size: 14px; }
-  .meta label { display: flex; gap: 5px; align-items: center; }
-  .meta input[type=radio] { width: auto; }
+  .search { display: grid; grid-template-columns: 1fr {{ '130px ' if not t }}170px auto auto; gap: 8px; margin-bottom: 16px; }
   .listbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
              margin-bottom: 14px; font-size: 14px; }
-  .listbar label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
-  .listbar select { width: auto; padding: 5px 8px; }
+  .listbar .count { color: var(--ink); }
+  .listbar .tools { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+
+  /* View menu */
+  details.dropdown { position: relative; }
+  details.dropdown > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px;
+                               padding: 4px 12px; font-size: 13px; border: 1px solid var(--line); border-radius: 8px;
+                               background: var(--panel); color: var(--ink); white-space: nowrap; user-select: none; }
+  details.dropdown > summary::-webkit-details-marker { display: none; }
+  details.dropdown > summary::after { content: ""; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+                                      transform: translateY(-2px) rotate(45deg); margin-left: 2px; }
+  details.dropdown[open] > summary, details.dropdown > summary:hover { border-color: var(--accent); }
+  .view-now { color: var(--muted); }
+  @media (max-width: 520px) { .view-now { display: none; } }
+  .dropdown-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 230px; padding: 8px;
+                    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+                    box-shadow: 0 12px 32px rgba(0,0,0,.16); display: grid; gap: 1px; }
+  .dropdown-panel .group-label { font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
+                                 color: var(--muted); padding: 8px 8px 4px; }
+  .dropdown-panel .group-label:first-child { padding-top: 2px; }
+  .dropdown-panel a.opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 14px;
+                          color: var(--ink); text-decoration: none; }
+  .dropdown-panel a.opt::before { content: ""; width: 14px; flex: none; text-align: center; color: var(--accent); font-weight: 700; }
+  .dropdown-panel a.opt.on::before { content: "✓"; }
+  .dropdown-panel a.opt.check::before { content: ""; width: 12px; height: 12px; border: 1.5px solid var(--muted); border-radius: 3px; }
+  .dropdown-panel a.opt.check.on::before { content: "✓"; border-color: var(--accent); background: var(--accent);
+                                           color: var(--accent-ink); font-size: 10px; line-height: 12px; }
+  .dropdown-panel a.opt:hover, .dropdown-panel a.opt:focus-visible { background: var(--chip); outline: none; }
+  .seg-links { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 0 4px 2px; }
+  .seg-links a { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 8px; border-radius: 8px;
+                 border: 1px solid var(--line); font-size: 14px; color: var(--ink); text-decoration: none; }
+  .seg-links a.on { border-color: var(--accent); background: var(--chip); color: var(--accent); font-weight: 600; }
+  .seg-links a:hover { border-color: var(--accent); }
+
+  /* Placeholder covers: six muted colours, picked by title */
+  .ph { display: flex; align-items: center; justify-content: center; text-align: center; color: rgba(255,255,255,.92);
+        font-family: Georgia, "Times New Roman", serif; font-weight: 600; letter-spacing: .5px; overflow: hidden; }
+  .cover.ph { font-size: 17px; }
+  .ph.ph-0 { background: #6f4e37; } .ph.ph-1 { background: #3f5f7a; } .ph.ph-2 { background: #5c6b3f; }
+  .ph.ph-3 { background: #7a4a5c; } .ph.ph-4 { background: #4d5568; } .ph.ph-5 { background: #8a6a2f; }
+
+  /* Cover wall */
+  .results.covers { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
+  .card.tile { display: block; padding: 0; border: 0; background: none; box-shadow: none; }
+  .card.tile:hover { border: 0; }
+  .card.tile .art { position: relative; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--line);
+                    box-shadow: 0 1px 2px rgba(0,0,0,.18), 0 4px 14px rgba(0,0,0,.08); transition: transform .15s ease, box-shadow .15s ease; }
+  .card.tile .art-music { aspect-ratio: 1 / 1; }
+  .card.tile:hover .art { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(0,0,0,.2), 0 10px 24px rgba(0,0,0,.14); }
+  .card.tile .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+  .card.tile .art .ph { position: absolute; inset: 0; flex-direction: column; gap: 6px; padding: 12px; font-size: 15px; line-height: 1.25; }
+  .card.tile .art .ph b { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .card.tile .art .ph span { font-family: system-ui, sans-serif; font-weight: 400; font-size: 12px; opacity: .85;
+                             display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card.tile .badges { position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 2; display: flex; gap: 4px; flex-wrap: wrap; }
+  .badge { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(20,18,15,.78); color: #fff;
+           backdrop-filter: blur(2px); }
+  .badge.loan { background: #a12a2a; }
+  .badge.type { text-transform: capitalize; }
+  .card.tile h3 { font-size: 14px; margin: 8px 0 1px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2;
+                  -webkit-box-orient: vertical; overflow: hidden; }
+  .card.tile .sub { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card.tile .pick { left: 6px; top: 6px; z-index: 3; }
+  .card.tile.picked { outline: none; background: none; }
+  .card.tile.picked .art { outline: 3px solid var(--accent); outline-offset: 2px; }
+  /* Everything together (square albums, tall books): each cover stands on the bottom of a frame of
+     the same shape, like a shelf, so the rows line up. */
+  .results.covers.mixed .frame { aspect-ratio: 4 / 5; display: flex; align-items: flex-end; justify-content: center; }
+  .results.covers.mixed .art { width: 100%; }
+  .results.covers.mixed .art:not(.art-music) { width: auto; height: 100%; }
+  @media (max-width: 520px) { .results.covers { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px 10px; } }
+
+  /* Pages */
+  .pager { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 22px 0 6px; font-size: 14px; }
+  .pager .nums { display: flex; gap: 4px; align-items: center; }
+  .pager .num { min-width: 34px; text-align: center; padding: 5px 8px; border-radius: 8px; color: var(--ink); text-decoration: none;
+                border: 1px solid transparent; }
+  .pager a.num:hover { border-color: var(--line); background: var(--panel); }
+  .pager .num.on { background: var(--ink); color: var(--panel); font-weight: 600; }
+  .pager .gap { color: var(--muted); padding: 0 2px; }
+  .pager .btn.disabled { opacity: .45; pointer-events: none; }
   .results { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
   .card { position: relative; display: grid; grid-template-columns: 54px 1fr auto; gap: 14px; align-items: center;
           background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
@@ -143,14 +218,7 @@
   {% if sort != sorts[0][0] %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
   <button class="primary" type="submit">Search</button>
   {% if filtering %}<a class="btn" href="{{ browse_url({'type': t}) }}">Clear</a>{% endif %}
-  <div class="meta" style="grid-column: 1 / -1; margin: 0;">
-    {% if semantic_on %}
-      <label><input type="radio" name="mode" value="hybrid" {{ 'checked' if mode == 'hybrid' }}> Smart (keywords + meaning)</label>
-      <label><input type="radio" name="mode" value="keyword" {{ 'checked' if mode == 'keyword' }}> Exact keywords</label>
-    {% else %}
-      <span class="muted">Keyword search{% if not packaged %} · install sentence-transformers for meaning-based search{% endif %}</span>
-    {% endif %}
-  </div>
+  {% if mode == 'keyword' %}<input type="hidden" name="mode" value="keyword">{% endif %}
 </form>
 
 {% set keep = {'q': q, 'type': t or '', 'genre': genres, 'match': 'all' if genre_match == 'all' else '',
@@ -186,31 +254,50 @@
 
 {% if items %}
 <div class="listbar">
-  <span class="muted">
-    {% if filtering %}{{ items|length }} result{{ '' if items|length == 1 else 's' }}{% if q %} for “{{ q }}”{% endif %}
-    {% else %}Showing all {{ items|length }}{% endif %}
-    {%- if has_copies and not separate %} · {{ copy_total }} copies in all{% endif %}
+  <span class="count">
+    {% if filtering or pages > 1 %}
+    {% if pages > 1 %}{{ '{:,}'.format(first_shown) }}–{{ '{:,}'.format(last_shown) }} of {% endif -%}
+    {{ '{:,}'.format(card_total) }} {{ 'result' if filtering else (ITEM_NOUN[t] if t else 'item') }}{{ '' if card_total == 1 else 's' }}
+    {%- if q %} for “{{ q }}”{% endif %}
+    {%- if has_copies and not separate %} <span class="muted">· {{ '{:,}'.format(copy_total) }} copies in all</span>{% endif %}
+    {% endif %}
   </span>
-  <button type="button" class="select-btn" id="selectBtn" title="Choose several items to change at once">Select</button>
-  {% if has_copies %}
-    <a class="copies-toggle" href="{{ copies_toggle_url }}"
-       title="{{ 'Show copies of the same album, film, game or book on one card' if separate else 'Give every copy its own card' }}">
-      {{ 'Group copies together' if separate else 'List copies separately' }}</a>
-  {% endif %}
-  {% if q %}
-    <span class="muted">Best matches first</span>
-  {% else %}
-  <form method="get" action="{{ browse_url({'type': t}) }}">
-    {% for g in genres %}<input type="hidden" name="genre" value="{{ g }}">{% endfor %}
-    {% for key in ('match', 'location', 'origin') if keep[key] %}<input type="hidden" name="{{ key }}" value="{{ keep[key] }}">{% endfor %}
-    <label>Sort by
-      <select name="sort" onchange="this.form.submit()">
-        {% for value, name in sorts %}<option value="{{ value }}" {{ 'selected' if sort == value }}>{{ name }}</option>{% endfor %}
-      </select>
-    </label>
-    <noscript><button type="submit">Sort</button></noscript>
-  </form>
-  {% endif %}
+  <div class="tools">
+    <button type="button" class="select-btn" id="selectBtn" title="Choose several items to change at once">Select</button>
+    <details class="dropdown view-menu" id="viewMenu">
+      <summary title="Layout, order and copies">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+        <span>View<span class="view-now">: {{ 'Covers' if layout == 'covers' else 'List' }}{% if not q %} · {{ dict(sorts)[sort] }}{% endif %}</span></span>
+      </summary>
+      <div class="dropdown-panel" role="menu">
+        <div class="group-label">Layout</div>
+        <div class="seg-links">
+          <a href="{{ view_url(layout='list') }}" class="{{ 'on' if layout == 'list' }}" role="menuitemradio" aria-checked="{{ 'true' if layout == 'list' else 'false' }}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><rect x="3" y="4.5" width="3" height="3" rx=".5"/><rect x="3" y="10.5" width="3" height="3" rx=".5"/><rect x="3" y="16.5" width="3" height="3" rx=".5"/></svg>List</a>
+          <a href="{{ view_url(layout='covers') }}" class="{{ 'on' if layout == 'covers' }}" role="menuitemradio" aria-checked="{{ 'true' if layout == 'covers' else 'false' }}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/></svg>Covers</a>
+        </div>
+        {% if not q %}
+        <div class="group-label">Sort by</div>
+        {% for value, name in sorts %}
+          <a class="opt {{ 'on' if sort == value }}" href="{{ view_url(sort=value) }}" role="menuitemradio"
+             aria-checked="{{ 'true' if sort == value else 'false' }}">{{ name }}</a>
+        {% endfor %}
+        {% endif %}
+        {% if has_copies %}
+        <div class="group-label">Copies</div>
+        <a class="opt check {{ 'on' if not separate }}" href="{{ view_url(copies='separate' if not separate else 'together') }}"
+           role="menuitemcheckbox" aria-checked="{{ 'false' if separate else 'true' }}"
+           title="Copies of the same album, film, game or book share one card">Group copies on one card</a>
+        {% endif %}
+        {% if semantic_on and q %}
+        <div class="group-label">Search</div>
+        <a class="opt {{ 'on' if mode == 'hybrid' }}" href="{{ view_url(mode=None) }}">Smart (keywords + meaning)</a>
+        <a class="opt {{ 'on' if mode == 'keyword' }}" href="{{ view_url(mode='keyword') }}">Exact keywords</a>
+        {% endif %}
+      </div>
+    </details>
+  </div>
 </div>
 {% endif %}
 
@@ -231,14 +318,37 @@
   </div>
 {% endif %}
 
-<ul class="results">
+<ul class="results {{ 'covers' if layout == 'covers' }}{{ ' mixed' if layout == 'covers' and not t }}">
 {% for it in items %}
+{% if layout == 'covers' %}
+  <li class="card tile">
+    <label class="pick" title="Select"><input type="checkbox" name="ids" form="bulkForm"
+      value="{{ (it.copies|map(attribute='id')|join(',')) if it.copies else it.id }}"
+      aria-label="Select {{ it.title }}{{ ' (all ' ~ it.copies|length ~ ' copies)' if it.copies }}"></label>
+    {% set st = sets.get(it.id) %}
+    {% set out_n = (it.copies|selectattr('id', 'in', loans)|list|length) if it.copies else (1 if loans.get(it.id) else 0) %}
+    <div class="frame"><div class="art art-{{ it.media_type }}">
+      {% if it.extra.cover_url %}<img src="{{ it.extra.cover_url }}" alt="" loading="lazy" decoding="async"
+        onerror="this.closest('.art').classList.add('broken'); this.remove()">{% endif %}
+      <div class="ph ph-{{ placeholder(it).n }}" aria-hidden="true"><b>{{ it.title }}</b>{% if it.creator %}<span>{{ it.creator }}</span>{% endif %}</div>
+      <div class="badges">
+        {% if not t %}<span class="badge type t-{{ it.media_type }}">{{ it.media_type }}</span>{% endif %}
+        {% if it.copies %}<span class="badge">{{ it.copies|length }} copies</span>{% endif %}
+        {% if st %}<span class="badge">Set · {{ st.parts }}</span>{% endif %}
+        {% if out_n %}<span class="badge loan">On loan{{ ' (' ~ out_n ~ ')' if it.copies and out_n > 1 }}</span>{% endif %}
+      </div>
+    </div></div>
+    <h3><a href="{{ url_for('items.item', item_id=it.id) }}" title="{{ it.title }}{{ ': ' ~ it.extra.subtitle if it.extra.subtitle }}">{{ it.title }}</a></h3>
+    <div class="sub">{{ [it.creator, it.year]|select|join(' · ') }}</div>
+  </li>
+{% else %}
   <li class="card">
     <label class="pick" title="Select"><input type="checkbox" name="ids" form="bulkForm"
       value="{{ (it.copies|map(attribute='id')|join(',')) if it.copies else it.id }}"
       aria-label="Select {{ it.title }}{{ ' (all ' ~ it.copies|length ~ ' copies)' if it.copies }}"></label>
-    {% if it.extra.cover_url %}<img class="cover" src="{{ it.extra.cover_url }}" alt="" loading="lazy" onerror="this.removeAttribute('src')">
-    {% else %}<div class="cover"></div>{% endif %}
+    {% if it.extra.cover_url %}<img class="cover" src="{{ it.extra.cover_url }}" alt="" loading="lazy" decoding="async"
+      onerror="this.replaceWith(Object.assign(document.createElement('div'), {className: 'cover ph ph-{{ placeholder(it).n }}', textContent: {{ placeholder(it).initials|tojson|forceescape }}}))">
+    {% else %}<div class="cover ph ph-{{ placeholder(it).n }}" aria-hidden="true">{{ placeholder(it).initials }}</div>{% endif %}
     <div>
       <h3><a href="{{ url_for('items.item', item_id=it.id) }}">{{ it.title }}</a>
         {%- if it.extra.subtitle %}<span class="subtitle">: {{ it.extra.subtitle }}</span>{% endif %}</h3>
@@ -291,14 +401,32 @@
       <div class="score">{{ it.match }}<div class="bar"><i style="width: {{ (it.score * 100)|round|int }}%"></i></div></div>
     {% endif %}
   </li>
+{% endif %}
 {% endfor %}
 </ul>
+
+{% if pages > 1 %}
+{% set near = [1, page - 2, page - 1, page, page + 1, page + 2, pages]|select('>=', 1)|select('<=', pages)|unique|sort %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a class="btn" href="{{ view_url(page=page - 1) }}" rel="prev">‹ Previous</a>{% else %}<span class="btn disabled">‹ Previous</span>{% endif %}
+  <span class="nums">
+    {% for n in near %}
+      {% if not loop.first and n - loop.previtem > 1 %}<span class="gap">…</span>{% endif %}
+      {% if n == page %}<span class="num on" aria-current="page">{{ n }}</span>{% else %}<a class="num" href="{{ view_url(page=n) }}">{{ n }}</a>{% endif %}
+    {% endfor %}
+  </span>
+  {% if page < pages %}<a class="btn" href="{{ view_url(page=page + 1) }}" rel="next">Next ›</a>{% else %}<span class="btn disabled">Next ›</span>{% endif %}
+</nav>
+{% endif %}
 
 {% if items %}
 <form id="bulkForm" class="bulkbar" method="post" action="{{ url_for('bulk.bulk_edit') }}" hidden>
   <input type="hidden" name="next" value="{{ request.full_path }}">
   <span class="count"><b id="bulkCount">0</b> selected</span>
-  <button type="button" id="bulkAll">Select all</button>
+  <input type="hidden" name="all_matching" id="bulkMatching" value="{{ all_matching }}" disabled>
+  <input type="hidden" name="all_type" value="{{ t or '' }}">
+  <button type="button" id="bulkAll">{{ 'Select this page' if pages > 1 else 'Select all' }}</button>
+  {% if pages > 1 %}<button type="button" id="bulkEvery" title="Every item on every page of this list">Select all {{ '{:,}'.format(matching_items) }}</button>{% endif %}
   <button type="button" id="bulkNone">Clear</button>
   <select name="action" id="bulkAction" aria-label="Change">
     <option value="">Choose a change…</option>
@@ -316,13 +444,27 @@
   const value = document.getElementById('bulkValue'), list = document.getElementById('bulkList');
   const apply = document.getElementById('bulkApply'), count = document.getElementById('bulkCount');
   const boxes = [...document.querySelectorAll('.pick input')];
-  const LISTS = {{ bulk_lists|tojson }};
+  let LISTS = {};   // suggestions for the value box, fetched the first time Select is used
+  let listsLoaded = false;
+  function loadLists() {
+    if (listsLoaded) return;
+    listsLoaded = true;
+    fetch({{ url_for('browse.api_bulk_lists', type=t)|tojson }}).then(r => r.json()).then(data => {
+      LISTS = data;
+      if (action.value) fillList();
+    }).catch(() => { listsLoaded = false; });
+  }
+  function fillList() {
+    list.replaceChildren(...(LISTS[action.value] || []).map(v => { const o = document.createElement('option'); o.value = v; return o; }));
+  }
   const HINTS = {location: 'New location (blank clears it)', origin: 'Where they came from (blank clears it)',
     format: 'Format, e.g. Vinyl (blank clears it)', condition: 'Condition notes (blank clears them)',
     add_genres: 'Genres to add, e.g. Jazz, Fusion', remove_genre: 'Genre to remove', add_tags: 'Tags to add',
     remove_tag: 'Tag to remove', collect: 'Collection (a new name starts one)'};
+  const matching = document.getElementById('bulkMatching');   // "all matching": every page of this list
+  const EVERY = {{ matching_items }};
   const picked = () => boxes.filter(b => b.checked);
-  const items = () => picked().reduce((n, b) => n + b.value.split(',').length, 0);
+  const items = () => matching.disabled ? picked().reduce((n, b) => n + b.value.split(',').length, 0) : EVERY;
   function refresh() {
     boxes.forEach(b => b.closest('.card').classList.toggle('picked', b.checked));
     const n = items();
@@ -336,6 +478,7 @@
   }
   function setMode(on) {
     document.body.classList.toggle('selecting', on);
+    if (on) loadLists();
     form.hidden = !on;
     try { on ? sessionStorage.setItem('selecting', location.pathname) : sessionStorage.removeItem('selecting'); } catch (e) {}
     if (!on) boxes.forEach(b => { b.checked = false; });
@@ -343,16 +486,19 @@
   }
   document.getElementById('selectBtn')?.addEventListener('click', () => setMode(true));
   document.getElementById('bulkDone').addEventListener('click', () => setMode(false));
-  document.getElementById('bulkAll').addEventListener('click', () => { boxes.forEach(b => { b.checked = true; }); refresh(); });
-  document.getElementById('bulkNone').addEventListener('click', () => { boxes.forEach(b => { b.checked = false; }); refresh(); });
-  boxes.forEach(b => b.addEventListener('change', refresh));
+  document.getElementById('bulkAll').addEventListener('click', () => { matching.disabled = true; boxes.forEach(b => { b.checked = true; }); refresh(); });
+  document.getElementById('bulkEvery')?.addEventListener('click', () => { matching.disabled = false; boxes.forEach(b => { b.checked = true; }); refresh(); });
+  document.getElementById('bulkNone').addEventListener('click', () => { matching.disabled = true; boxes.forEach(b => { b.checked = false; }); refresh(); });
+  boxes.forEach(b => b.addEventListener('change', () => { if (!b.checked) matching.disabled = true; refresh(); }));
   // In Select mode, clicking anywhere on a card (but a link) ticks it.
   document.querySelectorAll('.results .card').forEach(card => card.addEventListener('click', e => {
     if (!document.body.classList.contains('selecting') || e.target.closest('a, .pick')) return;
-    const box = card.querySelector('.pick input'); box.checked = !box.checked; refresh();
+    const box = card.querySelector('.pick input'); box.checked = !box.checked;
+    if (!box.checked) matching.disabled = true;
+    refresh();
   }));
   action.addEventListener('change', () => {
-    list.replaceChildren(...(LISTS[action.value] || []).map(v => { const o = document.createElement('option'); o.value = v; return o; }));
+    fillList();
     value.value = '';
     refresh();
     if (!value.hidden) value.focus();

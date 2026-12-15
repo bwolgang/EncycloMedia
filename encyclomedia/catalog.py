@@ -15,8 +15,10 @@ source of truth and the catalog keeps the two in sync.
 """
 from __future__ import annotations
 
+import builtins  # Catalog has a method called list, so type hints say builtins.list
 import csv
 import difflib
+import functools
 import hashlib
 import io
 import json
@@ -28,7 +30,7 @@ from datetime import date
 from pathlib import Path
 
 from . import covers, genre_tree
-from .duplicates import DuplicateIndex, text_key
+from .duplicates import DuplicateIndex, item_code, text_key
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
 SCHEMA_VERSION = 5
@@ -235,6 +237,7 @@ _LEADING_THE = re.compile(r"^the\s+", re.I)
 _LEADING_PUNCT = re.compile(r"^[\W_]+")   # quotes, dots, brackets, dashes... before the first letter or digit
 
 
+@functools.lru_cache(maxsize=1 << 16)   # the same titles come up on every page
 def sort_name(name) -> str:
     """How a title or name is alphabetized. Case and accents are ignored (Élan files with
     the E's), and so are leading punctuation and a leading "The":
@@ -250,6 +253,7 @@ def sort_name(name) -> str:
     return (key or trimmed or plain).casefold()
 
 
+@functools.lru_cache(maxsize=1 << 16)   # the same titles come up on every page
 def name_key(name) -> str:
     """The same creator however it's spaced or capitalized."""
     return " ".join(str(name or "").split()).casefold()
@@ -274,7 +278,7 @@ def surname_first(name) -> str:
     text = " ".join(str(name or "").split())
     first = re.split(r"\s*(?:,|;|&|\band\b)\s*", text, maxsplit=1)[0] or text
     words = first.split(" ")
-    suffix = []
+    suffix: builtins.list[str] = []
     while len(words) > 2 and words[-1].casefold().rstrip(",") in _SUFFIXES:
         suffix.insert(0, words.pop())
     if len(words) < 2:
@@ -339,6 +343,7 @@ class Catalog:
         self.conn = sqlite3.connect(self.db_path, check_same_thread=check_same_thread)
         self.conn.row_factory = sqlite3.Row
         self.conn.create_function("sort_name", 1, sort_name, deterministic=True)
+        self.conn.create_function("text_key", 1, text_key, deterministic=True)
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.embedder = embedder
         self._migrate()
@@ -388,7 +393,7 @@ class Catalog:
         self.conn.commit()
 
     # ------------------------------------------------------------------ genres (internal)
-    def _resolve_genres(self, value) -> list[tuple[int, str]]:
+    def _resolve_genres(self, value) -> builtins.list[tuple[int, str]]:
         """(id, display name) for each genre in `value`, creating new genres as needed.
         A spelling variant of an existing genre resolves to the existing one."""
         out = []
@@ -537,8 +542,9 @@ class Catalog:
     def remove(self, item_id) -> bool:
         """Delete an item. Deleting a set also deletes the entries linked as its parts."""
         current = self.get(item_id)
-        inside = [self.get(r[0]) for r in self.conn.execute(
+        inside: builtins.list = [self.get(r[0]) for r in self.conn.execute(
             "SELECT item_id FROM item_parts WHERE set_id = ? AND item_id IS NOT NULL", (item_id,))]
+        inside = [part for part in inside if part]
         for part in inside:
             self.conn.execute("DELETE FROM items WHERE id = ?", (part["id"],))
         cur = self.conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
@@ -612,7 +618,7 @@ class Catalog:
         return deleted
 
     # ------------------------------------------------------------------ genres (public)
-    def genres(self, media_type=None) -> list[dict]:
+    def genres(self, media_type=None) -> builtins.list[dict]:
         """Every genre in use with its item count, most used first."""
         clauses, args = self._filters(media_type, None)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -693,12 +699,12 @@ class Catalog:
         self._embed_items(affected)
         return len(affected)
 
-    def _items_with_genre(self, key, media_type) -> list[int]:
+    def _items_with_genre(self, key, media_type) -> builtins.list[int]:
         return [r[0] for r in self.conn.execute(
             "SELECT ig.item_id FROM item_genres ig JOIN genres g ON g.id = ig.genre_id "
             "JOIN items ON items.id = ig.item_id WHERE g.key = ? AND items.media_type = ?", (key, media_type))]
 
-    def _item_genre_names(self, item_id) -> list[str]:
+    def _item_genre_names(self, item_id) -> builtins.list[str]:
         return [r[0] for r in self.conn.execute(
             "SELECT g.name FROM item_genres ig JOIN genres g ON g.id = ig.genre_id "
             "WHERE ig.item_id = ? ORDER BY ig.position", (item_id,))]
@@ -858,7 +864,7 @@ class Catalog:
         return [], None
 
     def _genre_descendants(self, media_type, key) -> set:
-        children = {}
+        children: dict[str, builtins.list[str]] = {}
         for r in self.conn.execute("SELECT parent_key, child_key FROM genre_links WHERE media_type = ?",
                                    (media_type,)):
             children.setdefault(r[0], []).append(r[1])
@@ -913,7 +919,9 @@ class Catalog:
                 self.conn.execute("INSERT OR IGNORE INTO genre_links (media_type, parent_key, child_key) "
                                   "VALUES (?, ?, ?)", (media_type, genre_key(p), k))
         self.conn.commit()
-        return self.genre_info(media_type, name)
+        info = self.genre_info(media_type, name)
+        assert info is not None   # it was just saved
+        return info
 
     def genre_info(self, media_type, name) -> dict | None:
         """One genre's definition: name, description, top_level, parents and children (names)."""
@@ -946,20 +954,22 @@ class Catalog:
         self._file_genres(media_type)
         defs = {r["key"]: dict(r) for r in self.conn.execute(
             "SELECT key, name, description, top_level FROM genre_defs WHERE media_type = ?", (media_type,))}
-        children, parents = {}, {}
+        children: dict[str, builtins.list[str]] = {}
+        parents: dict[str, builtins.list[str]] = {}
         for r in self.conn.execute("SELECT parent_key, child_key FROM genre_links WHERE media_type = ?",
                                    (media_type,)):
             if r[0] in defs and r[1] in defs:
                 children.setdefault(r[0], []).append(r[1])
                 parents.setdefault(r[1], []).append(r[0])
-        items_by_key, covers_of = {}, {}
+        items_by_key: dict[str, builtins.list[int]] = {}
+        covers_of: dict[int, str] = {}
         for it in self.list(media_type):
             if it["extra"].get("cover_url"):
                 covers_of[it["id"]] = it["extra"]["cover_url"]
             for g in it["genres"]:
                 items_by_key.setdefault(genre_key(g), []).append(it["id"])
         by_name = lambda k: sort_name(defs[k]["name"])
-        memo = {}
+        memo: dict[str, dict] = {}
 
         def build(k, path):
             if k in memo:
@@ -982,9 +992,20 @@ class Catalog:
                 "names": [defs[k]["name"] for k in keys]}
 
     def find_duplicates(self, media_type, title, creator=None, extra=None, format=None,
-                        exclude_id=None) -> list[dict]:
-        """Items already in the catalog that this one would duplicate (see duplicates.py)."""
-        return DuplicateIndex(self.list(media_type, include_parts=False)).match(
+                        exclude_id=None) -> builtins.list[dict]:
+        """Items already in the catalog that this one would duplicate (see duplicates.py).
+        The database narrows it down first (the same title, or a code with the same digits),
+        so this stays quick while you type, however big the catalog."""
+        clauses, args = ["text_key(title) = ?"], [text_key(title)]
+        code = item_code(media_type, extra)
+        if code:
+            core = code[3:12] if media_type == "book" and len(code) == 13 else code[-10:]
+            clauses.append("replace(replace(extra, ' ', ''), '-', '') LIKE ?")
+            args.append(f"%{core}%")
+        rows = self.conn.execute(
+            f"SELECT * FROM items WHERE media_type = ? AND ({' OR '.join(clauses)}) AND id NOT IN "
+            "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL)", [media_type, *args])
+        return DuplicateIndex([self.to_dict(r) for r in rows]).match(
             media_type, title, creator, extra, format=format, exclude_id=exclude_id)
 
     def import_csv(self, source, ids_out: list | None = None, skip_duplicates=False,
@@ -1026,8 +1047,9 @@ class Catalog:
                 for part in self.parse_contents(row.get("contents")):
                     self.add_part(item_id, **part)
                 imported_titles.setdefault(sort_name(title), item_id)
-                if index is not None:
-                    index.add(self.get(item_id))
+                added = self.get(item_id)
+                if index is not None and added:
+                    index.add(added)
                 if ids_out is not None:
                     ids_out.append(item_id)
                 count += 1
@@ -1093,7 +1115,7 @@ class Catalog:
     }
 
     def list(self, media_type=None, genre=None, location=None, origin=None, sort=None,
-             genre_match="any", include_parts=True) -> list[dict]:
+             genre_match="any", include_parts=True) -> builtins.list[dict]:
         """Items matching the filters. `sort` is one of SORTS; by default everything is
         grouped by media type, and a single type is sorted by title. include_parts=False
         leaves out entries that are parts of a set (they're shown inside the set)."""
@@ -1143,7 +1165,7 @@ class Catalog:
                                 "ORDER BY loaned_on DESC, id DESC LIMIT 1", (item_id,)).fetchone()
         return self._loan_dict(row) if row else None
 
-    def loan_history(self, item_id) -> list[dict]:
+    def loan_history(self, item_id) -> builtins.list[dict]:
         """Every loan of an item, most recent first (including the current one)."""
         rows = self.conn.execute("SELECT * FROM loans WHERE item_id = ? ORDER BY loaned_on DESC, id DESC",
                                  (item_id,))
@@ -1162,7 +1184,7 @@ class Catalog:
         current = self.current_loan(item_id)
         if current:
             raise ValueError(f"It's already on loan to {current['borrower']}. Mark it returned first.")
-        loaned = self._date(loaned_on, "The loan date")
+        loaned = self._date(loaned_on, "The loan date") or date.today().isoformat()
         due = self._date(due_on, "The due date", default_today=False)
         if due and due < loaned:
             raise ValueError("The due date can't be before the loan date.")
@@ -1193,12 +1215,12 @@ class Catalog:
         self.conn.commit()
         return row["item_id"]
 
-    def loans_out(self) -> list[dict]:
+    def loans_out(self) -> builtins.list[dict]:
         """Everything currently on loan, oldest loan first, each with its item."""
         rows = self.conn.execute("SELECT * FROM loans WHERE returned_on IS NULL ORDER BY loaned_on, id")
         return [{**self._loan_dict(r), "item": self.get(r["item_id"])} for r in rows]
 
-    def recent_returns(self, limit=10) -> list[dict]:
+    def recent_returns(self, limit=10) -> builtins.list[dict]:
         rows = self.conn.execute("SELECT * FROM loans WHERE returned_on IS NOT NULL "
                                  "ORDER BY returned_on DESC, id DESC LIMIT ?", (limit,))
         return [{**self._loan_dict(r), "item": self.get(r["item_id"])} for r in rows]
@@ -1208,9 +1230,9 @@ class Catalog:
         rows = self.conn.execute("SELECT * FROM loans WHERE returned_on IS NULL")
         return {r["item_id"]: self._loan_dict(r) for r in rows}
 
-    def borrowers(self) -> list[str]:
+    def borrowers(self) -> builtins.list[str]:
         """Everyone you've lent to, most recent first (for autocomplete)."""
-        names = {}
+        names: dict[str, str] = {}
         for (name,) in self.conn.execute("SELECT borrower FROM loans ORDER BY loaned_on DESC, id DESC"):
             names.setdefault(name_key(name), name)
         return list(names.values())
@@ -1249,7 +1271,7 @@ class Catalog:
                            self._tag_text(tags), collection_id))
         self.conn.commit()
 
-    def collection_genres(self, collection_id) -> list[dict]:
+    def collection_genres(self, collection_id) -> builtins.list[dict]:
         """The genres of a collection's items, with how many items have each, most common first."""
         rows = self.conn.execute(
             "SELECT g.name, COUNT(*) AS count FROM collection_items ci "
@@ -1258,7 +1280,7 @@ class Catalog:
             (collection_id,))
         return [dict(r) for r in rows]
 
-    def collection_tags(self) -> list[dict]:
+    def collection_tags(self) -> builtins.list[dict]:
         """Every tag used on a collection, with how many collections have it."""
         counts: dict[str, dict] = {}
         for (text,) in self.conn.execute("SELECT tags FROM collections"):
@@ -1284,10 +1306,13 @@ class Catalog:
         if row is None:
             return None
         col = self._collection_dict(row)
-        items, ranks = [], {}
+        items: builtins.list[dict] = []
+        ranks: dict[str, int] = {}
         for r in self.conn.execute("SELECT item_id FROM collection_items WHERE collection_id = ? "
                                    "ORDER BY position, added_at", (collection_id,)):
             item = self.get(r["item_id"])
+            if item is None:
+                continue
             ranks[item["media_type"]] = ranks.get(item["media_type"], 0) + 1
             item["rank"] = ranks[item["media_type"]]
             items.append(item)
@@ -1295,7 +1320,7 @@ class Catalog:
         col["counts"] = ranks
         return col
 
-    def collections(self, tag=None) -> list[dict]:
+    def collections(self, tag=None) -> builtins.list[dict]:
         """Every collection (or those with `tag`), alphabetically, with item counts per
         media type, a few covers, and its most common genres."""
         out = []
@@ -1362,14 +1387,14 @@ class Catalog:
         self.conn.commit()
         return True
 
-    def collections_for_item(self, item_id) -> list[dict]:
+    def collections_for_item(self, item_id) -> builtins.list[dict]:
         rows = self.conn.execute("SELECT c.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id "
                                  "WHERE ci.item_id = ?", (item_id,))
         return sorted((self._collection_dict(r) for r in rows), key=lambda c: sort_name(c["name"]))
 
     # ------------------------------------------------------------------ copies of the same work
     @staticmethod
-    def group_copies(items) -> list[list[dict]]:
+    def group_copies(items) -> builtins.list[builtins.list[dict]]:
         """Group items that are copies of the same album, film, game or book (Aja on CD and
         on vinyl), keeping the list's order: each group sits where its first item was.
 
@@ -1381,7 +1406,7 @@ class Catalog:
             key = (it["media_type"], text_key(it.get("title")), name_key(it.get("creator")))
             buckets.setdefault(key, []).append(it)
         group_of: dict[int, int] = {}          # id(item) -> group number
-        groups: list[list[dict]] = []
+        groups: builtins.list[builtins.list[dict]] = []
         for members in buckets.values():
             years = {it.get("year") for it in members if it.get("year")}
             by_year: dict = {}
@@ -1400,7 +1425,7 @@ class Catalog:
                 out.append(groups[g])
         return out
 
-    def copies_of(self, item_id) -> list[dict]:
+    def copies_of(self, item_id) -> builtins.list[dict]:
         """Every copy of the same work as this item, itself included, in the order they were
         added. A part of a set isn't a copy of its own (it's inside the set)."""
         item = self.get(item_id)
@@ -1590,7 +1615,7 @@ class Catalog:
         part["name"] = (part["item"]["title"] if part["item"] else None) or part["label"] or part["kind"]
         return part
 
-    def parts(self, set_id) -> list[dict]:
+    def parts(self, set_id) -> builtins.list[dict]:
         """A set's parts in order. Each: id, n (1, 2, 3...), kind, label, condition, missing,
         item_id and item (the linked full entry, or None), and name (what to call it)."""
         rows = self.conn.execute("SELECT * FROM item_parts WHERE set_id = ? ORDER BY position, id", (set_id,))
@@ -1619,7 +1644,7 @@ class Catalog:
         """{set id: {"parts", "linked", "missing", "kinds", "entries"}} for browse cards.
         kinds is like "CD, DVD, Book, 2 Photo" in the set's order; entries are the linked
         parts ({id, title}) in order."""
-        out = {}
+        out: dict[int, dict] = {}
         for r in self.conn.execute("SELECT p.set_id, p.kind, p.missing, p.item_id, i.title FROM item_parts p "
                                    "LEFT JOIN items i ON i.id = p.item_id ORDER BY p.position, p.id"):
             s = out.setdefault(r["set_id"], {"parts": 0, "linked": 0, "missing": 0, "entries": [], "_kinds": {}})
@@ -1633,6 +1658,17 @@ class Catalog:
             kinds = s.pop("_kinds")
             s["kinds"] = ", ".join(f"{n} {k}" if n > 1 else k for k, n in kinds.items())
         return out
+
+    def linkable(self, set_id, query="", limit=20) -> builtins.list[dict]:
+        """Entries that could be linked into a set as parts, best matches for `query` first:
+        not the set itself, not another set, and not already part of one."""
+        taken = "SELECT item_id FROM item_parts WHERE item_id IS NOT NULL UNION SELECT set_id FROM item_parts"
+        if not query.strip():
+            row = self.conn.execute(f"SELECT EXISTS (SELECT 1 FROM items WHERE id != ? AND id NOT IN ({taken}))",
+                                    (set_id,)).fetchone()
+            return [{}] if row[0] else []     # only says whether there's anything to link
+        bad = {r[0] for r in self.conn.execute(taken)} | {set_id}
+        return [it for it in self.search(query, limit=limit + len(bad), semantic=False) if it["id"] not in bad][:limit]
 
     def _check_linkable(self, set_id, item_id, part_id=None):
         if item_id == set_id:
@@ -1649,7 +1685,7 @@ class Catalog:
             raise ValueError(f"“{self.get(item_id)['title']}” is on loan. Mark it returned first.")
 
     def add_part(self, set_id, kind, label=None, condition=None, missing=False, item_id=None,
-                 count=1) -> list[int]:
+                 count=1) -> builtins.list[int]:
         """Add parts to the end of a set (any item becomes a set when it gets parts).
         item_id links an existing catalog entry as the part; that entry is then shown inside
         the set rather than on its own. count adds several numbered parts at once
@@ -1765,7 +1801,7 @@ class Catalog:
                             r"(?:\{condition:\s*(?P<condition>[^}]*)\})?\s*(?P<missing>\[missing\])?\s*$", re.I)
 
     @classmethod
-    def parse_contents(cls, text) -> list[dict]:
+    def parse_contents(cls, text) -> builtins.list[dict]:
         """The reverse of contents_text: [{kind, label, condition, missing}]."""
         parts = []
         for piece in str(text or "").split("|"):
@@ -1809,7 +1845,7 @@ class Catalog:
             self.conn.execute("INSERT OR REPLACE INTO sort_names (key, sort_as) VALUES (?, ?)", (key, sort_as))
         self.conn.commit()
 
-    def creators(self, media_type) -> list[dict]:
+    def creators(self, media_type) -> builtins.list[dict]:
         """Every creator of a media type, in filing order, for the Artists page:
         {name, count, setting, file_under, surname, kind ('band', 'solo' or 'custom'), letter}."""
         groups: dict[str, dict] = {}
@@ -1845,7 +1881,7 @@ class Catalog:
         filed = overrides.get(name_key(name)) or self.automatic_file_under(name, item["media_type"])
         return sort_name(filed)
 
-    def copy_values(self, field, media_type=None) -> list[dict]:
+    def copy_values(self, field, media_type=None) -> builtins.list[dict]:
         """Every distinct value used for a copy field (e.g. all your locations), with
         how many items have it, most used first. Spelling differences in capital
         letters or spaces count as the same value; the most common spelling is shown."""
@@ -1854,27 +1890,30 @@ class Catalog:
         clauses, args = self._filters(media_type)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         groups: dict[str, dict] = {}
-        for (value,) in self.conn.execute(f"SELECT json_extract(extra, '$.{field}') FROM items {where}", args):
+        # Counted by the database, one row per spelling; spellings that differ only in capitals
+        # or spaces are then merged here.
+        for value, n in self.conn.execute(f"SELECT json_extract(extra, '$.{field}') AS v, COUNT(*) FROM items {where} "
+                                          "GROUP BY v", args):
             value = " ".join(str(value or "").split())
             if not value:
                 continue
             g = groups.setdefault(value.casefold(), {"count": 0, "spellings": {}})
-            g["count"] += 1
-            g["spellings"][value] = g["spellings"].get(value, 0) + 1
+            g["count"] += n
+            g["spellings"][value] = g["spellings"].get(value, 0) + n
         out = [{"name": max(g["spellings"], key=g["spellings"].get), "count": g["count"]} for g in groups.values()]
         return sorted(out, key=lambda v: (-v["count"], v["name"].casefold()))
 
-    def used_values(self, column, media_type=None) -> list[str]:
+    def used_values(self, column, media_type=None) -> builtins.list[str]:
         """Every format or tag in use (for suggestions), most used first."""
         if column not in ("format", "tags"):
             raise ValueError(f"Unknown column {column!r}")
         clauses, args = self._filters(media_type)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         counts: dict[str, list] = {}
-        for (text,) in self.conn.execute(f"SELECT {column} FROM items {where}", args):
+        for text, n in self.conn.execute(f"SELECT {column}, COUNT(*) FROM items {where} GROUP BY {column}", args):
             for v in (split_genres(text) if column == "tags" else [" ".join(str(text or "").split())]):
                 if v:
-                    counts.setdefault(v.casefold(), [v, 0])[1] += 1
+                    counts.setdefault(v.casefold(), [v, 0])[1] += n
         return [v for v, _ in sorted(counts.values(), key=lambda p: (-p[1], p[0].casefold()))]
 
     def counts(self) -> dict:
@@ -1923,7 +1962,7 @@ class Catalog:
 
     def search(self, query, media_type=None, limit=10, semantic=True,
                alpha=0.5, min_similarity=0.3, genre=None, location=None, origin=None,
-               genre_match="any") -> list[dict]:
+               genre_match="any") -> builtins.list[dict]:
         """Best matches first. Each result gets `score` (0-1) and `match`.
 
         With an embedder and semantic=True this is hybrid search:
@@ -1951,6 +1990,8 @@ class Catalog:
         results = []
         for item_id, score in ranked:
             item = self.get(item_id)
+            if item is None:
+                continue
             item["score"] = round(score, 4)
             item["match"] = ("both" if item_id in kw and item_id in sem
                              else "keyword" if item_id in kw else "semantic")
@@ -1964,7 +2005,7 @@ class Catalog:
         return {w for w in re.findall(r"[a-z0-9]+", (title or "").casefold())
                 if len(w) > 2 and w not in cls._TITLE_STOPWORDS and not w.isdigit()}
 
-    def similar(self, item_id, limit=6) -> list[dict]:
+    def similar(self, item_id, limit=6) -> builtins.list[dict]:
         """Items related to this one, best first, each with a short `reason`.
 
         Signals: same creator or other shared credits (composer, performer...), related title (e.g. the Dune novel and the Dune films),
@@ -1993,7 +2034,7 @@ class Catalog:
                     sims[r["item_id"]] = float(np.frombuffer(r["vector"], dtype=np.float32) @ mine)
 
         scored = []
-        for other in self.list():
+        for other in self._similar_candidates(item, my_people, my_words, my_tags, sims):
             if other["id"] == item_id:
                 continue
             score, reasons = 0.0, []
@@ -2029,9 +2070,33 @@ class Catalog:
         scored.sort(key=lambda pair: (-pair[0], pair[1]["title"].casefold()))
         return [other for _, other in scored[:limit]]
 
-    def suggest(self, query, n=3) -> list[str]:
+    def _similar_candidates(self, item, people, words, tags, sims) -> builtins.list[dict]:
+        """The only items that could score for similar(): the same creator or people, a shared
+        genre, a title word, a shared tag, or similar meaning. Found with a few queries rather
+        than by scoring the whole catalog, which matters once it holds thousands of items."""
+        ids: set[int] = set()
+        q = lambda sql, args=(): ids.update(r[0] for r in self.conn.execute(sql, args))
+        q("SELECT DISTINCT b.item_id FROM item_genres a JOIN item_genres b ON b.genre_id = a.genre_id "
+          "WHERE a.item_id = ?", (item["id"],))
+        for name in list(people)[:12]:
+            q("SELECT id FROM items WHERE instr(lower(coalesce(creator, '') || ' ' || coalesce(extra_text, '')), ?)",
+              (name,))
+        if words:
+            fts = " OR ".join(f'title:"{w}"' for w in list(words)[:12])
+            q("SELECT rowid FROM items_fts WHERE items_fts MATCH ?", (fts,))
+        for tag in list(tags.values())[:12]:
+            q("SELECT id FROM items WHERE instr(lower(coalesce(tags, '')), ?)", (tag.casefold(),))
+        ids.update(i for i, sim in sims.items() if sim >= 0.35)
+        ids.discard(item["id"])
+        rows = []
+        for start in range(0, len(ids), 900):   # SQLite allows up to 999 values per query
+            chunk = list(ids)[start:start + 900]
+            rows += self.conn.execute(f"SELECT * FROM items WHERE id IN ({', '.join('?' * len(chunk))})", chunk).fetchall()
+        return [self.to_dict(r) for r in rows]
+
+    def suggest(self, query, n=3) -> builtins.list[str]:
         """Typo fallback: closest titles/creators by string similarity."""
-        names = set()
+        names: set[str] = set()
         for row in self.conn.execute("SELECT title, creator FROM items"):
             names.update(x for x in row if x)
         lookup = {name.lower(): name for name in names}

@@ -4,8 +4,9 @@
 <style>
   /* One series colour for every chart: the accent, checked for contrast and lightness on each surface. */
   .stats { --series: #8a3b12; --series-wash: rgba(138, 59, 18, .10); --grid: var(--line); --axis: #c9c2b4; }
+  :root[data-theme="dark"] .stats { --series: #c2652f; --series-wash: rgba(194, 101, 47, .14); --axis: #4a463f; }
   @media (prefers-color-scheme: dark) {
-    .stats { --series: #c2652f; --series-wash: rgba(194, 101, 47, .14); --axis: #4a463f; }
+    :root[data-theme="auto"] .stats { --series: #c2652f; --series-wash: rgba(194, 101, 47, .14); --axis: #4a463f; }
   }
   .stats h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0 0 12px; }
   .filters { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 18px; }

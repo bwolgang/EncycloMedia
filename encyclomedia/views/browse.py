@@ -1,10 +1,10 @@
 """Browsing: the All page, each media type's page, and the Artists page."""
 from __future__ import annotations
 
-from flask import Blueprint, flash, make_response, redirect, render_template, request, url_for
+from flask import Blueprint, flash, jsonify, make_response, redirect, render_template, request, url_for
 
 from .. import autofill
-from ..catalog import Catalog, genre_key, surname_first
+from ..catalog import MEDIA_TYPES, Catalog, genre_key, surname_first
 from .common import SLUG_TYPE, TYPE_SLUG, browse_url, catalog, sort_options
 
 bp = Blueprint("browse", __name__)
@@ -23,39 +23,59 @@ def media_page(kind):
     return browse(SLUG_TYPE[kind])
 
 
-def browse(media_type):
-    """The All page (media_type None) or one type's page: list, search and filters."""
-    q = request.args.get("q", "").strip()
+PAGE_SIZE = 120          # cards per page: divides evenly into 2, 3, 4, 5 or 6 columns
+SEARCH_LIMIT = 300       # best matches kept for a search
+# View choices remembered on this device (a cookie each). The first choice is the default.
+VIEW_CHOICES = {"layout": ("list", "covers"), "copies": ("together", "separate")}
+REMEMBER = 60 * 60 * 24 * 365 * 5
+
+
+def view_prefs(args=None, cookies=None) -> dict:
+    args = request.args if args is None else args
+    cookies = request.cookies if cookies is None else cookies
+    prefs = {}
+    for key, choices in VIEW_CHOICES.items():
+        value = args.get(key) or cookies.get(key)
+        prefs[key] = value if value in choices else choices[0]
+    return prefs
+
+
+def browse_query(media_type, args, cookies=None) -> dict:
+    """What a browse page shows, from its URL: search words, filters and sort order.
+    The sort order is remembered per page (Books, Music...) on this device."""
+    cookies = request.cookies if cookies is None else cookies
+    sorts = sort_options(media_type)
+    sort_cookie = cookies.get(f"sort_{media_type or 'all'}")
+    sort = args.get("sort") if args.get("sort") in dict(sorts) else (
+        sort_cookie if sort_cookie in dict(sorts) else sorts[0][0])
     # Several genres can be selected (?genre=Rock&genre=Psychedelic+rock). By default an
     # item needs any one of them; ?match=all asks for items that have every one.
-    genres = list({genre_key(g): g.strip() for g in request.args.getlist("genre") if genre_key(g)}.values())
-    genre_match = "all" if request.args.get("match") == "all" and len(genres) > 1 else "any"
-    location = request.args.get("location", "").strip() or None
-    origin = request.args.get("origin", "").strip() or None
-    semantic = request.args.get("mode", "hybrid") != "keyword"
-    sorts = sort_options(media_type)
-    sort = request.args.get("sort") if request.args.get("sort") in dict(sorts) else sorts[0][0]
-    cat = catalog()
+    genres = list({genre_key(g): g.strip() for g in args.getlist("genre") if genre_key(g)}.values())
+    return {"q": args.get("q", "").strip(), "genres": genres,
+            "genre_match": "all" if args.get("match") == "all" and len(genres) > 1 else "any",
+            "location": args.get("location", "").strip() or None, "origin": args.get("origin", "").strip() or None,
+            "semantic": args.get("mode", "hybrid") != "keyword", "sort": sort, "sorts": sorts}
+
+
+def browse_cards(cat, media_type, query, separate) -> dict:
+    """The cards for a browse page, in order (before splitting into pages): sets with their
+    parts folded in, and copies of the same work on one card unless `separate`."""
+    q, genres = query["q"], query["genres"]
+    filters = {"location": query["location"], "origin": query["origin"], "genre_match": query["genre_match"]}
     suggestions = []
     if q:
-        items = cat.search(q, media_type, limit=50, semantic=semantic, genre=genres,
-                           location=location, origin=origin, genre_match=genre_match)
-        if not items and not (genres or location or origin):
+        items = cat.search(q, media_type, limit=SEARCH_LIMIT, semantic=query["semantic"], genre=genres, **filters)
+        if not items and not (genres or query["location"] or query["origin"]):
             suggestions = cat.suggest(q)
-    elif genres or location or origin:
-        items = cat.list(media_type, genres, location=location, origin=origin, sort=sort,
-                         genre_match=genre_match)
+    elif genres or query["location"] or query["origin"]:
+        items = cat.list(media_type, genres, sort=query["sort"], **filters)
     else:
-        items = cat.list(media_type, sort=sort, include_parts=False)
+        items = cat.list(media_type, sort=query["sort"], include_parts=False)
     items = fold_parts(cat, items)
-    # Copies of the same album (Aja on CD and on vinyl) share one card, unless you've
-    # chosen to list them separately. The choice is remembered in a cookie.
-    choice = request.args.get("copies")
-    separate = (choice or request.cookies.get("copies", "together")) == "separate"
     groups = cat.group_copies(items)
-    has_copies = any(len(grp) > 1 for grp in groups)
+    cards = items
     if not separate:
-        items = []
+        cards = []
         for grp in groups:
             card = grp[0]
             if len(grp) > 1:
@@ -63,26 +83,60 @@ def browse(media_type):
                 if not card["extra"].get("cover_url"):   # show a cover if any copy has one
                     cover = next((c["extra"]["cover_url"] for c in grp if c["extra"].get("cover_url")), None)
                     card["extra"] = {**card["extra"], **({"cover_url": cover} if cover else {})}
-            items.append(card)
-    args = request.args.to_dict(flat=False)
-    args["copies"] = ["together" if separate else "separate"]
-    toggle_url = url_for(request.endpoint, **(request.view_args or {}), **args)
-    loans = cat.current_loans_by_item()
-    genre_options = cat.genres(media_type)
+            cards.append(card)
+    return {"cards": cards, "suggestions": suggestions, "has_copies": any(len(g) > 1 for g in groups),
+            "copy_total": sum(len(g) for g in groups)}
+
+
+def card_ids(card) -> list[int]:
+    """Every item a card stands for: all its copies, or just itself."""
+    return [c["id"] for c in card["copies"]] if card.get("copies") else [card["id"]]
+
+
+def browse(media_type):
+    """The All page (media_type None) or one type's page: list, search and filters."""
+    cat = catalog()
+    query = browse_query(media_type, request.args)
+    prefs = view_prefs()
+    found = browse_cards(cat, media_type, query, separate=prefs["copies"] == "separate")
+    cards = found["cards"]
+    pages = max(1, -(-len(cards) // PAGE_SIZE))
+    page = min(max(request.args.get("page", 1, type=int) or 1, 1), pages)
+    shown = cards[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
+
+    def view_url(**changes):
+        """This page with some view options changed (back to page 1 unless a page is given)."""
+        args = request.args.to_dict(flat=False)
+        args.pop("page", None)
+        for key, value in changes.items():
+            if value is None:
+                args.pop(key, None)
+            else:
+                args[key] = [str(value)]
+        return url_for(request.endpoint, **(request.view_args or {}), **args)
+
+    shown_ids = {i for card in shown for i in card_ids(card)}
+    genres = query["genres"]
     needing = len(autofill.books_needing_details(cat)) if media_type == "book" else 0
-    page = render_template("index.html", items=items, q=q, media_type=media_type, loans=loans,
-                           separate=separate, has_copies=has_copies, copies_toggle_url=toggle_url,
-                           copy_total=sum(len(grp) for grp in groups),
-                           genres=genres, genre_match=genre_match,
-                           selected_keys={genre_key(g) for g in genres},
-                           books_needing_details=needing,
-                           location=location, origin=origin, sort=sort, sorts=sorts,
-                           genre_options=genre_options, mode="hybrid" if semantic else "keyword",
-                           counts=cat.counts(), suggestions=suggestions, sets=cat.set_summaries(),
-                           bulk_actions=Catalog.BULK_ACTIONS, bulk_lists=bulk_lists(cat, media_type))
-    response = make_response(page)
-    if choice in ("separate", "together"):
-        response.set_cookie("copies", choice, max_age=60 * 60 * 24 * 365 * 5, samesite="Lax")
+    html = render_template(
+        "index.html", items=shown, q=query["q"], media_type=media_type,
+        loans={i: l for i, l in cat.current_loans_by_item().items() if i in shown_ids},
+        separate=prefs["copies"] == "separate", layout=prefs["layout"], has_copies=found["has_copies"],
+        copy_total=found["copy_total"], card_total=len(cards), page=page, pages=pages, page_size=PAGE_SIZE,
+        first_shown=(page - 1) * PAGE_SIZE + 1 if cards else 0, last_shown=(page - 1) * PAGE_SIZE + len(shown),
+        view_url=view_url, genres=genres, genre_match=query["genre_match"],
+        selected_keys={genre_key(g) for g in genres}, books_needing_details=needing,
+        location=query["location"], origin=query["origin"], sort=query["sort"], sorts=query["sorts"],
+        genre_options=cat.genres(media_type), mode="hybrid" if query["semantic"] else "keyword",
+        counts=cat.counts(), suggestions=found["suggestions"], sets=cat.set_summaries(),
+        bulk_actions=Catalog.BULK_ACTIONS,
+        all_matching=request.query_string.decode(), matching_items=sum(len(card_ids(c)) for c in cards))
+    response = make_response(html)
+    for key in VIEW_CHOICES:   # remember view choices on this device
+        if request.args.get(key) in VIEW_CHOICES[key]:
+            response.set_cookie(key, request.args[key], max_age=REMEMBER, samesite="Lax")
+    if request.args.get("sort") in dict(query["sorts"]):
+        response.set_cookie(f"sort_{media_type or 'all'}", request.args["sort"], max_age=REMEMBER, samesite="Lax")
     return response
 
 
@@ -144,3 +198,10 @@ def artists_page():
         a["i"] = n  # form field number for this artist
     return render_template("artists.html", artists=artists,
                            solo_count=sum(a["kind"] == "solo" and not a["one_word"] for a in artists))
+
+
+@bp.get("/api/bulk-lists")
+def api_bulk_lists():
+    """Suggestions for the bulk bar's value box, fetched when Select is first clicked."""
+    media_type = request.args.get("type") if request.args.get("type") in MEDIA_TYPES else None
+    return jsonify(bulk_lists(catalog(), media_type))

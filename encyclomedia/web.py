@@ -40,6 +40,7 @@ from .views.common import (
     label,
     nice_date,
     part_type_guess,
+    placeholder,
     split_list,
 )
 
@@ -49,7 +50,7 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     app.config.update(DB_PATH=str(db_path), MAX_CONTENT_LENGTH=covers.MAX_UPLOAD_BYTES + 1024 * 1024)
     app.extensions["embedder"] = embedder
     app.jinja_env.globals.update(
-        copy_label=copy_label, part_type_guess=part_type_guess, TITLE_FIELDS=TITLE_FIELDS,
+        copy_label=copy_label, placeholder=placeholder, part_type_guess=part_type_guess, TITLE_FIELDS=TITLE_FIELDS,
         CREDIT_PHRASE=CREDIT_PHRASE, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url,
         nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url, genre_key=genre_key,
         TYPE_SLUG=TYPE_SLUG, TYPE_TITLE=TYPE_TITLE, ITEM_NOUN=ITEM_NOUN, MEDIA_TYPES=MEDIA_TYPES,
@@ -75,7 +76,8 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     @app.context_processor
     def app_info():
         remote = network.is_remote()
-        return {"app_version": __version__, "can_quit": bool(app.config.get("SHUTDOWN")) and not remote,
+        theme = request.cookies.get("theme")
+        return {"theme": theme if theme in ("auto", "light", "dark") else "auto","app_version": __version__, "can_quit": bool(app.config.get("SHUTDOWN")) and not remote,
                 "remote": remote,
                 # Where auto-fill searches for each media type (changes when keys are added in Settings).
                 "lookup_sources": {t: metadata.source_for(t) for t in MEDIA_TYPES},

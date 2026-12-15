@@ -1022,7 +1022,7 @@ def web(cat):
 ])
 def test_each_media_type_has_its_own_page(web, path, title, present, absent):
     page = web.get(path).get_data(as_text=True)
-    assert f"<h1" in page and f">{title}</h1>" in page
+    assert "<h1" in page and f">{title}</h1>" in page
     for t in present:
         assert f">{t}</a></h3>" in page, t
     for t in absent:
@@ -1064,7 +1064,10 @@ def test_sorting(web, cat):
     assert titles(web.get("/books?sort=creator").get_data(as_text=True)) == ["Mythos", "Neuromancer", "Dune"]  # Fry, Gibson, Herbert
     assert titles(web.get("/books?sort=added").get_data(as_text=True))[0] == "Neuromancer"
     page = web.get("/books").get_data(as_text=True)
-    assert '<option value="creator" >Author</option>' in page or ">Author</option>" in page
+    assert 'href="/books?sort=creator"' in page and ">Author</a>" in page            # in the View menu
+    resp = web.get("/books?sort=newest")
+    assert "sort_book=newest" in resp.headers.get("Set-Cookie", "")
+    assert titles(web.get("/books").get_data(as_text=True))[0] == "Neuromancer"            # remembered
     assert web.get("/books?sort=nonsense").status_code == 200   # unknown sort falls back to title
 
 
@@ -1306,8 +1309,8 @@ def test_genre_selection_survives_search_sort_and_redirect(rock):
     app.testing = True
     client = app.test_client()
     page = client.get("/music?genre=Rock&genre=Jazz&sort=newest").get_data(as_text=True)
-    assert page.count('<input type="hidden" name="genre" value="Rock">') == 2   # search form + sort form
-    assert page.count('<input type="hidden" name="genre" value="Jazz">') == 2
+    assert page.count('<input type="hidden" name="genre" value="Rock">') == 1   # the search form keeps them
+    assert 'href="/music?genre=Rock&amp;genre=Jazz&amp;sort=oldest"' in page         # and so does each sort
     resp = client.get("/?type=music&genre=Rock&genre=Jazz")
     assert resp.headers["Location"] == "/music?genre=Rock&genre=Jazz"
     page = client.get("/?genre=Rock&genre=Animation").get_data(as_text=True)    # across all types
@@ -1558,7 +1561,7 @@ def test_titles_with_leading_punctuation_sort_into_place(tmp_path):
 
 
 # --------------------------------------------------------------------------- duplicates
-from encyclomedia.duplicates import DuplicateIndex, item_code, text_key  # noqa: E402
+from encyclomedia.duplicates import item_code, text_key  # noqa: E402
 
 
 def test_duplicate_rules(tmp_path):
@@ -2404,8 +2407,11 @@ def test_web_subtitle(tmp_path):
 # --------------------------------------------------------------------------- packaged app
 def test_app_launcher_ping_and_quit(tmp_path):
     import threading
+
     from werkzeug.serving import make_server
-    from encyclomedia import __version__, app as launcher
+
+    from encyclomedia import __version__
+    from encyclomedia import app as launcher
 
     flask_app = create_app(tmp_path / "a.db")
     flask_app.testing = True
@@ -2623,8 +2629,8 @@ def test_musicbrainz_calls_are_spaced_retried_and_explained(monkeypatch, quick_m
 
 
 def test_real_503_becomes_rate_limited(monkeypatch):
-    from urllib.error import HTTPError
     from email.message import Message
+    from urllib.error import HTTPError
     headers = Message()
     headers["Retry-After"] = "5"
 
@@ -2684,11 +2690,11 @@ def test_browse_groups_copies_and_toggle_is_remembered(copies):
     assert page.count('class="card') - page.count('class="cards') == 4      # Aja shown once
     assert "2 copies" in page and ">CD</a>" in page and "Vinyl · 2019 remaster" in page
     assert "on loan to Chris" in page and "Location: Shelf A" in page
-    assert "List copies separately" in page
+    assert 'aria-checked="true"\n           title="Copies of the same' in page and 'href="/music?copies=separate"' in page
     page = web.get("/music?copies=separate")
     assert "copies=separate" in page.headers.get("Set-Cookie", "")
     text = page.get_data(as_text=True)
-    assert "2 copies" not in text and "Group copies together" in text
+    assert "2 copies" not in text and 'href="/music?copies=together"' in text
     assert "2 copies" not in web.get("/music").get_data(as_text=True)    # cookie remembered
     assert "2 copies" in web.get("/music?copies=together").get_data(as_text=True)
 
@@ -2715,10 +2721,11 @@ def test_other_copies_are_not_more_like_this(copies):
 
 
 # ---------------------------------------------------------------- backups
-from datetime import datetime, timedelta  # noqa: E402
+from datetime import datetime  # noqa: E402
 
 from encyclomedia import backup  # noqa: E402
 from encyclomedia.__main__ import main as cli_main  # noqa: E402
+
 
 def _png():
     from PIL import Image
@@ -3296,3 +3303,90 @@ def test_real_network_server_asks_for_the_pin(lan):
         build_opener(NoRedirect).open(f"http://127.0.0.1:{port}/books", timeout=5)
     assert err.value.code == 302 and "/pin" in err.value.headers["Location"]
     here.post("/network", data={"action": "disable"})
+
+
+# ---------------------------------------------------------------- scaling: pages, typed linking, quick checks
+@pytest.fixture
+def shelf(tmp_path, monkeypatch):
+    from encyclomedia.views import browse as browse_view
+    monkeypatch.setattr(browse_view, "PAGE_SIZE", 5)
+    db = tmp_path / "shelf.db"
+    c = Catalog(db)
+    ids = [c.add("music", f"Album {n:02d}", creator="Band", year=1970 + n, genre="Rock" if n % 2 else "Jazz",
+                 format="Vinyl") for n in range(12)]
+    c.add("music", "Album 03", creator="Band", year=1973, format="CD")          # a second copy
+    app = create_app(db)
+    app.testing = True
+    return app.test_client(), c, ids
+
+
+def test_browse_pages(shelf):
+    web, c, ids = shelf
+    titles = lambda html: re.findall(r'<h3><a href="/item/\d+"[^>]*>([^<]+)</a></h3>', html)
+    page = web.get("/music").get_data(as_text=True)
+    assert titles(page) == [f"Album {n:02d}" for n in range(5)] and "1–5 of 12 albums" in page
+    assert "13 copies in all" in page and 'href="/music?page=2"' in page and 'aria-current="page">1<' in page
+    page = web.get("/music?page=3").get_data(as_text=True)
+    assert titles(page) == ["Album 10", "Album 11"] and "11–12 of 12" in page
+    assert titles(web.get("/music?page=99").get_data(as_text=True)) == ["Album 10", "Album 11"]   # past the end
+    page = web.get("/music?genre=Rock&page=2").get_data(as_text=True)
+    assert "6–6 of 6" in page and 'href="/music?genre=Rock&amp;sort=newest"' in page   # view links keep filters...
+    assert "page=2&amp;sort" not in page                                                # ...but start at page 1
+
+
+def test_bulk_select_all_matching_every_page(shelf):
+    web, c, ids = shelf
+    page = web.get("/music?genre=Jazz").get_data(as_text=True)
+    assert 'id="bulkEvery"' in page and "Select all 6" in page      # 6 Jazz albums over 2 pages
+    web.post("/bulk", data={"all_matching": "genre=Jazz", "all_type": "music", "action": "location",
+                            "value": "Jazz shelf", "next": "/music"})
+    placed = {it["title"] for it in c.list("music") if it["extra"].get("location") == "Jazz shelf"}
+    assert placed == {f"Album {n:02d}" for n in range(0, 12, 2)}
+    assert sum(it["extra"].get("location") == "Jazz shelf" for it in c.list("music")) == 6
+    web.post("/bulk", data={"all_matching": "q=album+03", "all_type": "music", "action": "add_tags", "value": "twice"})
+    assert [it["tags"] for it in c.list("music") if it["title"] == "Album 03"] == ["twice", "twice"]   # both copies
+
+
+def test_linking_parts_suggests_as_you_type(shelf):
+    web, c, ids = shelf
+    c.add_part(ids[0], "LP", item_id=ids[1])
+    page = web.get(f"/item/{ids[0]}").get_data(as_text=True)
+    assert '<datalist id="linkable"></datalist>' in page and "Album 05" not in page.split('id="linkable"')[1][:200]
+    options = web.get(f"/api/linkable/{ids[0]}?q=album 05").get_json()["options"]
+    assert options[0].startswith("Album 05") and options[0].endswith(f"#{ids[5]}")
+    found = web.get(f"/api/linkable/{ids[0]}?q=album").get_json()["options"]
+    assert not any(o.endswith(f"#{ids[0]}") or o.endswith(f"#{ids[1]}") for o in found)   # not itself or its parts
+
+
+def test_duplicate_codes_written_differently(tmp_path):
+    c = Catalog(tmp_path / "d.db")
+    dune = c.add("book", "Dune", extra={"isbn": "978-0-441-01359-3"})
+    aja = c.add("music", "Aja", creator="Steely Dan", extra={"barcode": "0 76732 54672 4"})
+    assert [d["id"] for d in c.find_duplicates("book", "Something else", extra={"isbn": "0441013597"})] == [dune]
+    assert [d["id"] for d in c.find_duplicates("music", "Aja (Remastered)", extra={"barcode": "076732546724"})] == [aja]
+    assert [d["id"] for d in c.find_duplicates("music", "aja", "steely dan")] == [aja]
+    assert c.find_duplicates("music", "Gaucho", "Steely Dan") == []
+
+
+def test_placeholders_and_cover_wall(shelf):
+    web, c, ids = shelf
+    from encyclomedia.views.common import placeholder
+    assert placeholder({"title": "The Kind of Blue"})["initials"] == "KB"
+    assert placeholder({"title": "Aja"}) == placeholder({"title": "AJA"})          # the same colour every time
+    page = web.get("/music?layout=covers")
+    assert "layout=covers" in page.headers.get("Set-Cookie", "")
+    text = page.get_data(as_text=True)
+    assert 'class="results covers"' in text and 'class="card tile"' in text and "2 copies</span>" in text
+    assert 'class="results covers"' in web.get("/music").get_data(as_text=True)        # remembered
+    assert 'class="results "' in web.get("/music?layout=list").get_data(as_text=True)
+
+
+def test_theme_choice(client):
+    assert '<html lang="en" data-theme="auto">' in client.get("/").get_data(as_text=True)
+    resp = client.get("/theme/dark?next=/books")
+    assert resp.headers["Location"].endswith("/books") and "theme=dark" in resp.headers["Set-Cookie"]
+    page = client.get("/").get_data(as_text=True)
+    assert 'data-theme="dark"' in page and 'data-theme-choice="dark"\n               aria-pressed="true"' in page
+    assert ':root[data-theme="dark"]' in page and "color-scheme: dark" in page
+    assert client.get("/theme/purple?next=//evil.example").headers["Location"] == "/"   # ignored, and stays here
+    assert 'data-theme="dark"' in client.get("/").get_data(as_text=True)

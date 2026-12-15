@@ -1,10 +1,14 @@
 """Bulk edits from the browse pages' Select mode: one change to many items at once."""
 from __future__ import annotations
 
+from urllib.parse import parse_qsl
+
 from flask import Blueprint, current_app, flash, redirect, request, url_for
+from werkzeug.datastructures import MultiDict
 
 from .. import backup
-from ..catalog import Catalog
+from ..catalog import MEDIA_TYPES, Catalog
+from .browse import browse_cards, browse_query, card_ids
 from .common import catalog
 
 bp = Blueprint("bulk", __name__)
@@ -23,6 +27,12 @@ def back_url() -> str:
 def bulk_edit():
     cat = catalog()
     ids = [int(i) for v in request.form.getlist("ids") for i in v.split(",") if i.strip().isdigit()]
+    if request.form.get("all_matching") is not None:
+        # "Select all": every item the list matches, on every page, found again the same way.
+        media_type = request.form.get("all_type") if request.form.get("all_type") in MEDIA_TYPES else None
+        args = MultiDict(parse_qsl(request.form["all_matching"], keep_blank_values=True))
+        found = browse_cards(cat, media_type, browse_query(media_type, args), separate=True)
+        ids = [i for card in found["cards"] for i in card_ids(card)]
     action, value = request.form.get("action", ""), request.form.get("value", "").strip()
     if not ids:
         flash("Select some items first.", "error")

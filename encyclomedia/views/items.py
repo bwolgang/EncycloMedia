@@ -72,12 +72,8 @@ def item(item_id):
     current = cat.get(item_id) or abort(404)
     holder = cat.set_of(item_id)
     parts = [] if holder else cat.parts(item_id)
-    linkable = []
-    if not holder:
-        owner = cat.set_index()
-        sets = set(cat.set_summaries())
-        linkable = [i for i in cat.list(sort="title") if i["id"] != item_id and i["id"] not in owner
-                    and i["id"] not in sets]
+    # Whether anything could be linked into this as a part (the choices come as you type).
+    linkable = bool(cat.linkable(item_id)) if not holder else False
     copies = cat.copies_of(item_id) if not holder else [current]
     copy_loans = {c["id"]: cat.current_loan(c["id"]) for c in copies} if len(copies) > 1 else {}
     return render_template("detail.html", item=current, details=detail_rows(current),

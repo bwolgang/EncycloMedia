@@ -335,7 +335,25 @@
         </form>
       </details>
       <datalist id="partKinds">{% for k in part_kinds %}<option value="{{ k }}">{% endfor %}</datalist>
-      {% if linkable %}<datalist id="linkable">{% for i in linkable %}<option value="{{ i.title }}{% if item_summary(i) %} — {{ item_summary(i) }}{% endif %} #{{ i.id }}">{% endfor %}</datalist>{% endif %}
+      {% if linkable %}<datalist id="linkable"></datalist>
+      <script>
+        // The "link an entry" boxes suggest matching entries as you type.
+        (() => {
+          const list = document.getElementById('linkable');
+          let timer = null, last = '';
+          document.querySelectorAll('input[list=linkable]').forEach(box => box.addEventListener('input', () => {
+            clearTimeout(timer);
+            const q = box.value.trim();
+            if (q === last || /#\d+$/.test(q)) return;   // a choice was picked
+            timer = setTimeout(async () => {
+              last = q;
+              if (!q) { list.replaceChildren(); return; }
+              const data = await (await fetch({{ url_for('sets.api_linkable', set_id=item.id)|tojson }} + '?q=' + encodeURIComponent(q))).json();
+              list.replaceChildren(...data.options.map(v => Object.assign(document.createElement('option'), {value: v})));
+            }, 180);
+          }));
+        })();
+      </script>{% endif %}
     </section>
     {% endif %}
 

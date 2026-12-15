@@ -66,8 +66,8 @@ def prepare(data: bytes) -> tuple[bytes, str]:
         return data, kind  # Pillow not installed: store the original
 
     try:
-        with Image.open(io.BytesIO(data)) as img:
-            img = ImageOps.exif_transpose(img)  # phone photos: rotate to how they were taken
+        with Image.open(io.BytesIO(data)) as opened:
+            img = ImageOps.exif_transpose(opened)  # phone photos: rotate to how they were taken
             img.thumbnail(MAX_SIZE)
             out = io.BytesIO()
             if img.mode in ("RGBA", "LA", "P") and kind in ("png", "webp"):

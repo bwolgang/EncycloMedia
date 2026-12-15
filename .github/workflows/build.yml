@@ -1,8 +1,8 @@
 # Builds the double-click app for Windows, Mac (Apple Silicon and Intel) and Linux on GitHub's computers.
 #
-#   * Every push to main: runs the tests and builds the Windows and Linux apps. The zips appear
-#     under the run's "Artifacts" on the repository's Actions tab. To get the Mac apps without
-#     making a release, start a run by hand (below), which builds all four.
+#   * Every push to main: checks the code (ruff, mypy), runs the tests and builds the Windows and
+#     Linux apps. The zips appear under the run's "Artifacts" on the repository's Actions tab. To get
+#     the Mac apps without making a release, start a run by hand (below), which builds all four.
 #   * Pushing a version tag (git tag vX.Y.Z && git push origin vX.Y.Z) also makes a
 #     GitHub Release with all four zips attached, ready to send as a link.
 #   * Or start a build by hand: Actions tab > Build apps > Run workflow.
@@ -22,7 +22,25 @@ permissions:
   contents: write   # needed only to publish a Release from a tag
 
 jobs:
+  check:
+    # Lint (ruff) and type checks (mypy) first: the builds below only run if these pass.
+    # The versions are pinned so a new release of either tool can't suddenly fail a build;
+    # bump them on purpose (and in pyproject.toml's "dev" extra) when you want the newer checks.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install flask pillow numpy ruff==0.16.9 mypy==2.3.1
+      - name: Lint (ruff)
+        run: ruff check --output-format=github encyclomedia tests packaging
+      - name: Type checks (mypy)
+        run: mypy
+
   build:
+    needs: check
     strategy:
       fail-fast: false
       matrix:

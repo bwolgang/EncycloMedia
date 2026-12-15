@@ -14,10 +14,12 @@ separate copy you meant to have (Abbey Road on vinyl and on CD), not a duplicate
 """
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 
 
+@functools.lru_cache(maxsize=1 << 16)   # the same titles come up on every page
 def text_key(text) -> str:
     """'"The Wall"' and 'the wall' -> 'wall'."""
     plain = "".join(c for c in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(c))

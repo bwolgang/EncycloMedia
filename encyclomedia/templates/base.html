@@ -1,26 +1,32 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}EncycloMedia{% endblock %}</title>
 <style>
+  /* Light colours, and dark ones used when you choose Dark (☰ → Theme), or Auto while your
+     computer or phone is in dark mode. */
   :root {
+    color-scheme: light;
     --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1b18; --muted: #6b665d; --line: #e2ddd2;
     --accent: #8a3b12; --accent-ink: #ffffff; --ok: #2f6b3a; --err: #a12a2a;
     --book: #8a3b12; --music: #2b5d8a; --movie: #6b3a8a; --game: #2f6b3a;
     --chip: #efebe2;
     --add: #2e8b47; --add-hover: #25733a;
+    --warn-bg: #fdf6e7; --warn-ink: #7a5208; --warn-line: #c98a1b;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #161513; --panel: #201f1c; --ink: #ece8df; --muted: #a39d92; --line: #35322d;
-      --accent: #e08a55; --accent-ink: #161513; --ok: #7cc38a; --err: #ec8a8a;
-      --book: #e08a55; --music: #79aee0; --movie: #c39be0; --game: #7cc38a;
-      --chip: #2b2925;
-      --add: #3a9d55; --add-hover: #45b062;
-    }
-  }
+  {% set dark %}
+    color-scheme: dark;
+    --bg: #161513; --panel: #201f1c; --ink: #ece8df; --muted: #a39d92; --line: #35322d;
+    --accent: #e08a55; --accent-ink: #161513; --ok: #7cc38a; --err: #ec8a8a;
+    --book: #e08a55; --music: #79aee0; --movie: #c39be0; --game: #7cc38a;
+    --chip: #2b2925;
+    --add: #3a9d55; --add-hover: #45b062;
+    --warn-bg: #2e2617; --warn-ink: #e8c27a; --warn-line: #8a6a2f;
+  {% endset %}
+  :root[data-theme="dark"] { {{ dark }} }
+  @media (prefers-color-scheme: dark) { :root[data-theme="auto"] { {{ dark }} } }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--ink);
@@ -59,6 +65,11 @@
   .menu-panel a:hover, .menu-panel button:hover, .menu-panel a:focus-visible, .menu-panel button:focus-visible {
                   background: var(--chip); outline: none; }
   .menu-panel a.current { font-weight: 600; }
+  .theme-row { display: flex; align-items: center; gap: 4px; padding: 6px 6px 4px 10px; font-size: 14px; }
+  .theme-row span { flex: 1; color: var(--muted); }
+  .menu-panel .theme-row a.theme-opt { width: auto; padding: 3px 9px; font-size: 13px; border-radius: 6px;
+                                       border: 1px solid var(--line); }
+  .menu-panel .theme-row a.theme-opt.on { border-color: var(--accent); color: var(--accent); font-weight: 600; background: var(--chip); }
   .menu-panel a.current::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
                                  margin-left: auto; }
   .menu-panel svg { flex: none; color: var(--muted); }
@@ -77,8 +88,8 @@
   .flash { padding: 8px 12px; border-radius: 8px; margin-bottom: 16px; border: 1px solid var(--line); background: var(--panel); }
   .flash.ok { border-color: var(--ok); color: var(--ok); }
   .flash.error { border-color: var(--err); color: var(--err); }
-  .flash.remind { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-color: #c98a1b;
-                  background: #fdf6e7; color: #7a5208; }
+  .flash.remind { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-color: var(--warn-line);
+                  background: var(--warn-bg); color: var(--warn-ink); }
   .flash.remind form { margin: 0; }
   .flash.remind button { padding: 4px 12px; font-size: 13px; }
   .flash.remind a { font-size: 13px; color: inherit; }
@@ -135,6 +146,16 @@
            title="Download {{ 'your ' ~ TYPE_TITLE[tab]|lower if tab in TYPE_SLUG else 'your whole catalog' }} as a spreadsheet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>Export CSV{{ ' (' ~ TYPE_TITLE[tab] ~ ')' if tab in TYPE_SLUG }}</a>
         <a href="{{ url_for('backups.backups_page') }}" class="{{ 'current' if here == 'backups.backups_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M3 4h18v3H3zM10 11h4"/></svg>Backups</a>
         <a href="{{ url_for('settings.settings_page') }}" class="{{ 'current' if here == 'settings.settings_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
+        <hr>
+        <div class="theme-row" role="group" aria-label="Theme">
+          <span>Theme</span>
+          {% for choice, name in (('auto', 'Auto'), ('light', 'Light'), ('dark', 'Dark')) %}
+            <a href="{{ url_for('settings.set_theme', choice=choice, next=request.full_path.rstrip('?')) }}"
+               class="theme-opt {{ 'on' if theme == choice }}" data-theme-choice="{{ choice }}"
+               aria-pressed="{{ 'true' if theme == choice else 'false' }}"
+               title="{{ 'Follow this computer’s light or dark setting' if choice == 'auto' else name ~ ' always, on this device' }}">{{ name }}</a>
+          {% endfor %}
+        </div>
         {% if can_quit %}
         <hr>
         <form method="post" action="{{ url_for('settings.quit_app') }}"
@@ -154,15 +175,33 @@
   {% endfor %}
 </div></nav>
 <script>
-  // The menu (☰) closes when you click elsewhere, press Escape, or pick an item.
-  (() => {
-    const menu = document.getElementById('mainMenu');
-    document.addEventListener('click', e => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); }
+  // Theme: switch straight away (the link also remembers the choice, for the next page).
+  document.querySelectorAll('[data-theme-choice]').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();   // keep the menu open to see the change
+    document.documentElement.dataset.theme = a.dataset.themeChoice;
+    document.querySelectorAll('[data-theme-choice]').forEach(b => {
+      b.classList.toggle('on', b === a); b.setAttribute('aria-pressed', b === a ? 'true' : 'false');
     });
-    menu.addEventListener('toggle', () => { if (menu.open) menu.querySelector('.menu-panel a').focus(); });
-    menu.querySelectorAll('.menu-panel a').forEach(a => a.addEventListener('click', () => { menu.open = false; }));
+    fetch(a.href, {redirect: 'manual', credentials: 'same-origin'}).catch(() => {});
+  }));
+  // Menus (☰, and View on browse pages) close when you click elsewhere, press Escape, or pick an item.
+  // Opening one closes any other.
+  (() => {
+    const menus = [...document.querySelectorAll('details.menu, details.dropdown')];
+    document.addEventListener('click', e => menus.forEach(m => { if (m.open && !m.contains(e.target)) m.open = false; }));
+    document.addEventListener('keydown', e => {
+      const open = menus.find(m => m.open);
+      if (e.key === 'Escape' && open) { open.open = false; open.querySelector('summary').focus(); }
+    });
+    menus.forEach(menu => {
+      menu.addEventListener('toggle', () => {
+        if (!menu.open) return;
+        menus.forEach(other => { if (other !== menu) other.open = false; });
+        (menu.querySelector('[aria-checked="true"], .menu-panel a, .dropdown-panel a') || menu).focus();
+      });
+      menu.querySelectorAll('a').forEach(a => a.addEventListener('click', () => { menu.open = false; }));
+    });
   })();
   // On narrow screens the tab row scrolls sideways: bring the current tab into view.
   (() => {

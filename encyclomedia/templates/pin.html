@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EncycloMedia</title>
 <style>
-  :root { --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1b18; --muted: #6b665d; --line: #e2ddd2; --accent: #8a3b12; --err: #a12a2a; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161513; --panel: #201f1c; --ink: #ece8df; --muted: #a39d92; --line: #35322d; --accent: #e08a55; --err: #ec8a8a; }
-  }
+  :root { color-scheme: light; --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1b18; --muted: #6b665d; --line: #e2ddd2; --accent: #8a3b12; --accent-ink: #ffffff; --err: #a12a2a; }
+  {% set dark %}color-scheme: dark; --bg: #161513; --panel: #201f1c; --ink: #ece8df; --muted: #a39d92; --line: #35322d; --accent: #e08a55; --accent-ink: #161513; --err: #ec8a8a;{% endset %}
+  :root[data-theme="dark"] { {{ dark }} }
+  @media (prefers-color-scheme: dark) { :root[data-theme="auto"] { {{ dark }} } }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink);
          font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px; }
@@ -19,7 +19,7 @@
   input { width: 100%; font: inherit; font-size: 24px; letter-spacing: .3em; text-align: center; padding: 10px;
           border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); }
   button { width: 100%; margin-top: 12px; font: inherit; font-weight: 600; padding: 11px; border-radius: 10px; border: 0;
-           background: var(--accent); color: #fff; }
+           background: var(--accent); color: var(--accent-ink); }
   .error { color: var(--err); font-size: 14px; margin: 10px 0 0; }
 </style>
 </head>

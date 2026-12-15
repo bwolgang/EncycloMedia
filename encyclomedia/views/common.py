@@ -5,6 +5,7 @@ that templates use (labels, browse URLs, dates...).
 from __future__ import annotations
 
 import re
+import zlib
 from datetime import date
 from urllib.parse import quote_plus
 
@@ -140,6 +141,15 @@ def sort_options(media_type) -> list[tuple[str, str]]:
     opts = [("title", "Title"), ("creator", who), ("newest", "Year (newest)"),
             ("oldest", "Year (oldest)"), ("added", "Recently added")]
     return opts if media_type else [("type", "Media type"), *opts]
+
+
+def placeholder(item: dict) -> dict:
+    """A stand-in for a missing cover: one of six muted colours, picked from the title so the
+    same item always gets the same one, and its initials ("Kind of Blue" -> "KB")."""
+    title = str(item.get("title") or "?")
+    words = [w for w in re.findall(r"[^\W_]+", title) if w.casefold() not in ("the", "a", "an", "of", "and")]
+    initials = "".join(w[0] for w in (words or [title])[:2]).upper()
+    return {"n": zlib.crc32(title.casefold().encode()) % 6, "initials": initials or "?"}
 
 
 def copy_label(item: dict, n: int = 0) -> str:

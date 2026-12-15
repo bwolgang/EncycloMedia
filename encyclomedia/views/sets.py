@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import re
 
-from flask import Blueprint, abort, flash, redirect, request, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, request, url_for
 
 from ..catalog import MEDIA_TYPES
-from .common import catalog
+from .common import catalog, item_summary
 
 bp = Blueprint("sets", __name__)
 
@@ -111,3 +111,11 @@ def part_entry(part_id):
     new_id = catalog().make_part_entry(part_id, media_type)
     flash("Fill in this part's details (or use auto-fill), then save.", "ok")
     return redirect(url_for("items.edit", item_id=new_id))
+
+
+@bp.get("/api/linkable/<int:set_id>")
+def api_linkable(set_id):
+    """Entries matching what's typed, for the "link an entry" boxes on a set's page."""
+    cat = catalog()
+    return jsonify(options=[f"{it['title']}{' — ' + item_summary(it) if item_summary(it) else ''} #{it['id']}"
+                            for it in cat.linkable(set_id, request.args.get("q", ""))])

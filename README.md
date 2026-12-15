@@ -93,6 +93,8 @@ The header has two buttons on the right:
   the packaged app.
   On a media type's page, Export CSV exports just that type, e.g. "Export CSV (Games)". The page you're on is
   marked with a dot, and the menu closes when you pick something, click elsewhere or press Esc.
+- **Theme** (at the bottom of the ☰ menu): **Auto** follows your computer's or phone's light/dark setting;
+  **Light** or **Dark** stays that way. It switches straight away and is remembered on that device.
 
 ### Browsing
 The tabs along the top switch between **All** and a page for each media type:
@@ -108,8 +110,18 @@ The tabs along the top switch between **All** and a page for each media type:
 - Each tab shows how many items it holds.
 - A type page searches and filters within that type only. Its genre menu lists only that type's genres,
   and its **Add** button starts a new item of that type.
-- **Sort by** title, creator (Author / Artist / Director / Game studio), year (newest or oldest), or recently
-  added. Search results are always sorted by best match.
+- **View** (above the list, on the right) holds how the list looks, and each choice is remembered on that
+  device:
+  - **List** or **Covers**. Covers is a wall of cover art, a few to a row on a phone, with the title and
+    creator underneath and small badges for copies, sets, loans and (on the All page) the media type.
+  - **Sort by** title, creator (Author / Artist / Director / Game studio), year (newest or oldest), or recently
+    added. Each page remembers its own order. Search results are always sorted by best match.
+  - **Group copies on one card** (see More than one copy).
+- Items without a cover get a stand-in in one of six muted colours (always the same one for the same title),
+  with the initials in the list and the title and creator on the cover wall.
+- **Long lists come in pages** of 120, with **Previous**, **Next** and page numbers underneath. The count
+  above says which ones you're seeing ("121–240 of 6,024 albums"); it's left out when everything fits on one
+  unfiltered page, since the page heading already gives the total.
 - **Alphabetical order skips what comes before the first real word** in titles and names: a leading "The",
   and leading punctuation such as quotes, periods, brackets and dashes. So The Shining files with the S's,
   "Experience" with the E's, ...Somewhere More Familiar with the S's and (What's the Story) Morning Glory?
@@ -230,16 +242,17 @@ edition, location, condition and loans.
   on one. Two different albums both called "Live" by the same band, from different years, stay apart.
 - **Browsing** shows the album once, marked **2 copies**, with a link to each copy (Vinyl · 2019 remaster,
   CD...). Any copy on loan is named, and the locations of the copies you have at home are listed.
-  **List copies separately** (beside Sort by) gives every copy its own card again; **Group copies together**
-  switches back. Your choice is remembered. The count above the list says how many copies there are in all.
+  Untick **Group copies on one card** in the **View** menu to give every copy its own card again. Your choice
+  is remembered. The count above the list says how many copies there are in all.
 - **Each copy's page** has a **Your copies** section listing all of them, this one marked, with where each one
   is or who has it. The other copies aren't repeated under More like this.
 - Parts of a box set aren't counted as copies of anything; they stay inside the set's card.
 
 ### Changing many items at once
-On any browse page, click **Select** (beside Sort by). Tick items, or click anywhere on a card; a grouped
-"2 copies" card selects every copy. **Select all** ticks everything shown, so you can filter first ("Location:
-Crate 1", a genre, a search) and then change exactly those. The bar at the bottom offers:
+On any browse page, click **Select** (beside View), in either layout. Tick items, or click anywhere on a card; a
+grouped "2 copies" card selects every copy. **Select all** ticks everything, so you can filter first ("Location:
+Crate 1", a genre, a search) and then change exactly those. When the list runs to several pages, **Select this
+page** ticks what you can see and **Select all 2,345** takes in every page. The bar at the bottom offers:
 
 - **Set location, origin, format or condition notes** (leave the box blank to clear it), with suggestions from
   what you already use;
@@ -605,9 +618,23 @@ python -m pytest -q
 The tests use a fake embedder and canned API responses, so they run offline. One test runs the barcode
 scanner's check-digit code in Node.js, and is skipped if Node isn't installed.
 
-To check the code for unused or undefined names and import order (settings are in `pyproject.toml`):
+**Code checks.** Every push to GitHub runs two checks before anything is built (the Check job in
+`.github/workflows/build.yml`); if either finds a problem, the run stops there with the file and line:
+
+- **ruff** (lint): unused or undefined names, syntax errors and import order;
+- **mypy** (types): for example, using something that might be empty as if it never were.
+
+Run the same checks yourself first (their settings are in `pyproject.toml`; the versions match CI's):
 
 ```bash
-pip install ruff
-ruff check encyclomedia
+pip install -e ".[dev]"          # or: pip install ruff==0.16.9 mypy==2.3.1
+ruff check encyclomedia tests packaging
+mypy
 ```
+
+`ruff check --fix` sorts imports and removes unused ones for you.
+
+**Size.** EncycloMedia is tested with a generated catalog of 10,000 items, where browse pages take about a
+tenth of a second, and stays under a second per page at 50,000. Browse pages are split into pages of 120,
+"More like this" and the duplicate check let the database narrow things down first, and the "link an entry"
+boxes on a set's page suggest matches as you type instead of listing every item.

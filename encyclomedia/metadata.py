@@ -243,7 +243,7 @@ def _first_published_many(isbns) -> dict[str, int]:
                       "limit": len(isbns) * 2}).get("docs", [])
     except MetadataError:
         return {}  # not worth failing the whole lookup over
-    years = {}
+    years: dict[str, int] = {}
     for doc in docs:
         doc_isbns = {str(x).upper() for x in doc.get("isbn") or []}
         for isbn in isbns:
@@ -803,7 +803,7 @@ def parse_discogs_search(r: dict) -> dict:
                "country": r.get("country"), "edition_year": _year(r.get("year")),
                "barcode": next((b for b in barcodes if len(b) in (12, 13)), None),
                "edition": _dg_edition(formats[1:]), "discogs_id": r.get("id"),
-               "cover_url": r.get("cover_image") if r.get("cover_image") and "spacer.gif" not in r.get("cover_image") else None},
+               "cover_url": cover if (cover := r.get("cover_image")) and "spacer.gif" not in cover else None},
     )
     cand["kind"] = " · ".join(x for x in (", ".join(formats), r.get("country"), str(r.get("year") or "") or None,
                                          " ".join(x for x in (_dg_name(labels[0]) if labels else None, cand["extra"].get("catalog_number")) if x) or None) if x)
@@ -934,7 +934,7 @@ def product_details(name: str, media_type: str) -> dict:
     'Dune (Blu-ray + Digital)' -> title 'Dune', format 'Blu-ray';
     'The Last of Us Part II - PlayStation 4' -> title 'The Last of Us Part II', platform 'PlayStation 4'."""
     low = name.casefold()
-    out = {"format": None, "platform": None}
+    out: dict[str, str | None] = {"format": None, "platform": None}
     if media_type == "game":
         out["platform"] = next((p for rx, p in _PLATFORMS if re.search(rx, low)), None)
     for rx, fmt in _FORMATS.get(media_type, []):

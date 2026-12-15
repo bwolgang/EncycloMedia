@@ -11,6 +11,7 @@ requires-python = ">=3.10"
 dependencies = ["flask>=3.1", "pillow>=10.0"]
 
 [project.optional-dependencies]
+dev = ["pytest", "ruff==0.16.9", "mypy==2.3.1"]
 # Meaning-based search. Large (it pulls in PyTorch), so it's left out of the packaged app.
 semantic = ["sentence-transformers>=3.0", "numpy>=1.26"]
 test = ["pytest>=8.0"]
@@ -32,5 +33,14 @@ version = { attr = "encyclomedia.__version__" }
 line-length = 120
 
 [tool.ruff.lint]
-# Pyflakes (unused or undefined names) and import order. Run: ruff check encyclomedia
+# Pyflakes (unused or undefined names), syntax errors and import order.
+# Run: ruff check encyclomedia tests packaging   (CI runs it on every push)
 select = ["F", "E9", "I"]
+
+[tool.mypy]
+# Type checks. Run: mypy   (CI runs it on every push)
+files = ["encyclomedia"]
+ignore_missing_imports = true                  # optional extras (sentence-transformers) needn't be installed
+disable_error_code = ["annotation-unchecked"]
+# Next step, when there's time: check_untyped_defs = true (about 40 spots in __main__.py and views
+# still need "this can't be empty here" made explicit).

@@ -51,3 +51,16 @@ def quit_app():
             "<body style=\"font:16px system-ui;padding:40px;color:#333\">"
             "<h1 style=\"font-family:Georgia\">EncycloMedia has stopped.</h1>"
             "<p>You can close this tab. Open EncycloMedia again whenever you like.</p>")
+
+
+THEMES = ("auto", "light", "dark")
+
+
+@bp.get("/theme/<choice>")
+def set_theme(choice):
+    """Light, dark, or follow the device (auto); remembered on this device."""
+    nxt = request.args.get("next", "")
+    response = redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("browse.index"))
+    if choice in THEMES:
+        response.set_cookie("theme", choice, max_age=60 * 60 * 24 * 365 * 5, samesite="Lax")
+    return response
