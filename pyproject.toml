@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Catalog your books, music, movies and games, and find anything in it with ranked search."
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["flask>=3.1", "pillow>=10.0"]
+dependencies = ["flask>=3.1", "pillow>=10.0", "certifi"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff==0.16.9", "mypy==2.3.1"]

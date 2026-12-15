@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.."
 [ -d .build-venv ] || python3 -m venv .build-venv
 . .build-venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install flask pillow pyinstaller
+python -m pip install flask pillow certifi pyinstaller
 python packaging/build.py

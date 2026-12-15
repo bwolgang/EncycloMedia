@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import threading
 import time
 from datetime import datetime, timezone
@@ -71,6 +72,26 @@ class MetadataError(Exception):
 
 
 # --------------------------------------------------------------------------- http
+_ssl_context: ssl.SSLContext | None = None
+
+
+def ssl_context() -> ssl.SSLContext:
+    """How look-ups check that a website is really who it says it is. Python on a Mac (including
+    the one inside the double-click app) can't use the Mac's own list of trusted certificates, so
+    every secure site fails with CERTIFICATE_VERIFY_FAILED. So the list from certifi (Mozilla's,
+    the one most Python tools use) is trusted too, alongside whatever the computer provides."""
+    global _ssl_context
+    if _ssl_context is None:
+        context = ssl.create_default_context()
+        try:
+            import certifi
+            context.load_verify_locations(cafile=certifi.where())
+        except (ImportError, OSError):
+            pass   # without certifi, Windows and Linux still work with their own lists
+        _ssl_context = context
+    return _ssl_context
+
+
 def _http(url, params=None, headers=None, data=None, method=None, timeout=12, retry_on_503=False):
     if params:
         url += ("&" if "?" in url else "?") + urlencode(params)
@@ -79,7 +100,7 @@ def _http(url, params=None, headers=None, data=None, method=None, timeout=12, re
     req = Request(url, data=data, method=method,
                   headers={"User-Agent": USER_AGENT, "Accept": "application/json", **(headers or {})})
     try:
-        with urlopen(req, timeout=timeout) as resp:
+        with urlopen(req, timeout=timeout, context=ssl_context()) as resp:
             return json.load(resp)
     except HTTPError as e:
         if e.code == 503 and retry_on_503:
@@ -91,6 +112,11 @@ def _http(url, params=None, headers=None, data=None, method=None, timeout=12, re
             raise err from e
         raise MetadataError(f"{urlparse(url).netloc} returned HTTP {e.code}") from e
     except URLError as e:
+        if isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise MetadataError(
+                f"Couldn't confirm that {urlparse(url).netloc} is genuine (its security certificate couldn't be "
+                "checked). If you're on a work or school network that inspects secure connections, try another "
+                "network; otherwise update EncycloMedia.") from e
         raise MetadataError(f"Could not reach {urlparse(url).netloc}: {e.reason}") from e
     except (TimeoutError, json.JSONDecodeError) as e:
         raise MetadataError(f"Bad response from {urlparse(url).netloc}: {e}") from e

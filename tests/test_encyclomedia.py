@@ -2634,7 +2634,7 @@ def test_real_503_becomes_rate_limited(monkeypatch):
     headers = Message()
     headers["Retry-After"] = "5"
 
-    def refuse(req, timeout=None):
+    def refuse(req, timeout=None, **kw):
         raise HTTPError(req.full_url, 503, "Service Unavailable", headers, None)
     monkeypatch.setattr(metadata, "urlopen", refuse)
     with pytest.raises(metadata._RateLimited) as err:
@@ -3390,3 +3390,33 @@ def test_theme_choice(client):
     assert ':root[data-theme="dark"]' in page and "color-scheme: dark" in page
     assert client.get("/theme/purple?next=//evil.example").headers["Location"] == "/"   # ignored, and stays here
     assert 'data-theme="dark"' in client.get("/").get_data(as_text=True)
+
+
+
+def test_lookups_trust_certifi_certificates(monkeypatch):
+    """Python on a Mac can't use the Mac's own trusted certificates, so look-ups also trust certifi's."""
+    import ssl
+
+    import certifi
+    loaded = []
+    real = ssl.SSLContext.load_verify_locations
+    monkeypatch.setattr(ssl.SSLContext, "load_verify_locations",
+                        lambda self, *a, **k: (loaded.append(k.get("cafile")), real(self, *a, **k))[1])
+    monkeypatch.setattr(metadata, "_ssl_context", None)
+    context = metadata.ssl_context()
+    # certifi's list is added last. Before it, Windows passes in the computer's own certificates
+    # one call at a time (with no file name), which is fine: they're trusted too.
+    assert loaded[-1] == certifi.where() and loaded.count(certifi.where()) == 1
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert metadata.ssl_context() is context                       # made once
+
+    from urllib.error import URLError
+    seen = {}
+
+    def fails(req, timeout=None, context=None):
+        seen["context"] = context
+        raise URLError(ssl.SSLCertVerificationError(1, "certificate verify failed: unable to get local issuer"))
+    monkeypatch.setattr(metadata, "urlopen", fails)
+    with pytest.raises(metadata.MetadataError, match="Couldn't confirm that openlibrary.org is genuine"):
+        metadata._http("https://openlibrary.org/api/books")
+    assert seen["context"] is context

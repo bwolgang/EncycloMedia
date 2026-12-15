@@ -8,7 +8,7 @@ if not exist .build-venv (
 )
 call .build-venv\Scripts\activate.bat || goto :fail
 python -m pip install --upgrade pip || goto :fail
-python -m pip install flask pillow pyinstaller || goto :fail
+python -m pip install flask pillow certifi pyinstaller || goto :fail
 python packaging\build.py || goto :fail
 echo.
 echo Done. Send the zip file in the dist folder.

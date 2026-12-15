@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: python -m pip install flask pillow numpy ruff==0.16.9 mypy==2.3.1
+        run: python -m pip install flask pillow certifi numpy ruff==0.16.9 mypy==2.3.1
       - name: Lint (ruff)
         run: ruff check --output-format=github encyclomedia tests packaging
       - name: Type checks (mypy)
@@ -59,7 +59,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: python -m pip install flask pillow numpy pytest pyinstaller
+        run: python -m pip install flask pillow certifi numpy pytest pyinstaller
       - name: Test
         run: python -m pytest -q
       - name: Build

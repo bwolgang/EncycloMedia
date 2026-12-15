@@ -3,7 +3,7 @@ Build the double-click app for the computer this runs on, and zip it for sending
 
     python packaging/build.py
 
-Needs:  pip install flask pillow pyinstaller
+Needs:  pip install flask pillow certifi pyinstaller
 Makes:  dist/EncycloMedia-<version>-<Windows|macOS-AppleSilicon|macOS-Intel|Linux>.zip
 
 PyInstaller can only build for the system it runs on: run this on Windows for the
