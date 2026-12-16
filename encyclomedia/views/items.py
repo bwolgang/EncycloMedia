@@ -61,9 +61,25 @@ def add():
         # Edition, location, origin and condition describe one physical copy, so start them blank.
         item["extra"] = {k: v for k, v in source["extra"].items() if k not in COPY_FIELDS}
         item["copy_of"] = source["title"]
+    elif request.args.get("friend", type=int) and request.args.get("from_item", type=int):
+        item = _from_friend(request.args.get("friend", type=int), request.args.get("from_item", type=int))
     else:
         item = {"media_type": request.args.get("type", "book"), "extra": {}, "genres": []}
     return render_template("form.html", item=item, **genre_context(), **file_under_context(catalog(), item))
+
+
+def _from_friend(friend_id, item_id) -> dict:
+    """The add form filled in from an item in a friend's shared collection: the work's details,
+    but not their copy's (format, edition), and a cover only if it's a picture on the web."""
+    from .. import sharing
+    found = next((i for i in sharing.friend_items(catalog(), friend_id) if i["id"] == item_id), None)
+    if found is None:
+        return {"media_type": request.args.get("type", "book"), "extra": {}, "genres": []}
+    extra = {k: v for k, v in found["extra"].items() if k not in COPY_FIELDS}
+    if str(found.get("cover") or "").startswith(("http://", "https://")):
+        extra["cover_url"] = found["cover"]
+    return {"media_type": found["media_type"], "title": found["title"], "creator": found.get("creator"),
+            "year": found.get("year"), "genre": found.get("genre"), "genres": found["genres"], "extra": extra}
 
 
 @bp.get("/item/<int:item_id>")

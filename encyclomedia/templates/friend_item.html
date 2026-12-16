@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }} · {{ name }}’s collection · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  .crumbs { font-size: 13px; margin-bottom: 10px; }
+  .crumbs a { color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 220px 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 640px) { .layout { grid-template-columns: 1fr; } .art { max-width: 220px; } }
+  .art { position: relative; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--line); }
+  .art.music, .art.game { aspect-ratio: 1; }
+  .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ph { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center;
+    text-align: center; padding: 14px; color: rgba(255,255,255,.92); font-family: Georgia, serif; font-size: 18px; }
+  .ph span { font-family: system-ui, sans-serif; font-size: 13px; opacity: .85; }
+  .ph.ph-0 { background: #6f4e37; } .ph.ph-1 { background: #3f5f7a; } .ph.ph-2 { background: #5c6b3f; }
+  .ph.ph-3 { background: #7a4a5c; } .ph.ph-4 { background: #4d5568; } .ph.ph-5 { background: #8a6a2f; }
+  .whose { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 2px 0 2px; line-height: 1.15; }
+  .by { font-size: 16px; margin-bottom: 12px; }
+  .have { border-radius: 10px; padding: 10px 14px; margin: 0 0 16px; font-size: 14px; border: 1px solid var(--line); background: var(--panel); }
+  .have.yes { border-color: var(--ok); }
+  .have.yes b { color: var(--ok); }
+  .have ul { margin: 6px 0 0; padding-left: 18px; }
+  table.facts { border-collapse: collapse; font-size: 14px; margin-bottom: 14px; }
+  table.facts td { padding: 5px 16px 5px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+  table.facts td:first-child { color: var(--muted); white-space: nowrap; }
+  .genres { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .genres span { font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; }
+  h2 { font-size: 15px; margin: 16px 0 6px; }
+  .synopsis, .notes { font-size: 14px; line-height: 1.55; white-space: pre-line; max-width: 720px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ url_for('friends.friends_page') }}">Friends</a> ›
+  <a href="{{ url_for('friends.friend_page', friend_id=friend.id, type=item.media_type) }}">{{ name }}’s collection</a></div>
+<div class="layout">
+  <div class="art {{ item.media_type }}">
+    {% if cover %}<img src="{{ cover }}" alt="Cover of {{ item.title }}" onerror="this.remove()">{% else %}
+    <div class="ph ph-{{ placeholder(item).n }}" aria-hidden="true"><b>{{ item.title }}</b>{% if item.creator %}<span>{{ item.creator }}</span>{% endif %}</div>{% endif %}
+  </div>
+  <div>
+    <div class="whose">{{ name }}’s {{ ITEM_NOUN[item.media_type] }}</div>
+    <h1>{{ item.title }}</h1>
+    {% if item.extra.subtitle %}<div class="by">{{ item.extra.subtitle }}</div>{% endif %}
+    {% if item.creator %}<div class="by">{{ CREDIT_PHRASE[item.media_type] }} {{ item.creator }}</div>{% endif %}
+
+    {% if matches %}
+    <div class="have yes"><b>You have this too.</b>
+      <ul>{% for m in matches %}<li><a href="{{ url_for('items.item', item_id=m.id) }}">{{ m.title }}</a>{% if copy_label(m) != 'Copy' %} · {{ copy_label(m) }}{% endif %}</li>{% endfor %}</ul></div>
+    {% else %}
+    <div class="have">You don’t have this {{ ITEM_NOUN[item.media_type] }}.
+      <a href="{{ url_for('items.add', type=item.media_type, friend=friend.id, from_item=item.id) }}">Add it to your catalog</a></div>
+    {% endif %}
+
+    <table class="facts">
+      {% if item.year %}<tr><td>{{ YEAR_LABEL[item.media_type] }}</td><td>{{ item.year }}</td></tr>{% endif %}
+      {% for f in EXTRA_FIELDS[item.media_type] if item.extra.get(f) and f not in ('synopsis', 'subtitle', 'tracklist', 'discogs_id') %}
+      <tr><td>{{ label(f) }}</td><td>{{ item.extra[f] }}</td></tr>
+      {% endfor %}
+      <tr><td>{{ name }} has</td><td>{% for c in copies %}{{ copy_label(c) }}{{ ', ' if not loop.last }}{% endfor %}</td></tr>
+    </table>
+    {% if item.genres %}<div class="genres">{% for g in item.genres %}<span>{{ g }}</span>{% endfor %}</div>{% endif %}
+    {% if item.extra.synopsis %}<h2>Synopsis</h2><div class="synopsis">{{ item.extra.synopsis }}</div>{% endif %}
+    {% if item.extra.tracklist %}<h2>Track list</h2><div class="synopsis">{{ item.extra.tracklist|replace(';', '\n') }}</div>{% endif %}
+    {% if item.notes %}<h2>{{ name }}’s notes</h2><div class="notes">{{ item.notes }}</div>{% endif %}
+  </div>
+</div>
+{% endblock %}

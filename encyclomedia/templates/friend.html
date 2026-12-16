@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}{{ name }}’s collection · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  .crumbs { font-size: 13px; margin-bottom: 4px; }
+  .crumbs a { color: var(--muted); }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px 20px; flex-wrap: wrap; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0; }
+  .when { font-size: 13px; color: var(--muted); margin: 2px 0 16px; }
+  .manage summary { font-size: 13px; color: var(--muted); cursor: pointer; }
+  .manage[open] { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .manage form { display: flex; gap: 8px; align-items: center; margin: 8px 0 0; font-size: 13px; flex-wrap: wrap; }
+  .manage input[type=text] { width: 160px; }
+  .manage .danger { color: var(--err); }
+  .manage p { font-size: 12px; color: var(--muted); margin: 8px 0 0; max-width: 340px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  a.tile { display: block; text-decoration: none; color: inherit; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; }
+  a.tile:hover { border-color: var(--accent); }
+  a.tile.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .tile .n { font-family: Georgia, serif; font-size: 26px; font-weight: 600; line-height: 1.1; }
+  .tile .label { font-size: 13px; color: var(--muted); }
+  .overlap { font-size: 14px; margin: -6px 0 14px; color: var(--muted); }
+  .overlap b { color: var(--ink); }
+  .types { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .types a { font-size: 13px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; color: var(--ink); }
+  .types a.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .types a .n { opacity: .7; margin-left: 3px; }
+  form.find { display: flex; gap: 8px; margin-bottom: 12px; max-width: 460px; }
+  form.find input { flex: 1; }
+  .count { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 16px 14px; }
+  a.card { display: block; text-decoration: none; color: inherit; }
+  .art { position: relative; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--line); }
+  .art.music, .art.game { aspect-ratio: 1; }
+  .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ph { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center;
+    text-align: center; padding: 10px; color: rgba(255,255,255,.92); font-family: Georgia, serif; font-size: 14px; line-height: 1.25; }
+  .ph span { font-family: system-ui, sans-serif; font-size: 11px; opacity: .85; }
+  .ph.ph-0 { background: #6f4e37; } .ph.ph-1 { background: #3f5f7a; } .ph.ph-2 { background: #5c6b3f; }
+  .ph.ph-3 { background: #7a4a5c; } .ph.ph-4 { background: #4d5568; } .ph.ph-5 { background: #8a6a2f; }
+  .badge { position: absolute; left: 6px; bottom: 6px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+    background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
+  .badge.both { background: var(--ok); border-color: var(--ok); color: var(--panel); }   /* readable in light and dark */
+  .card .t { font-size: 14px; font-weight: 600; margin-top: 6px; line-height: 1.25; }
+  .card .c { font-size: 12px; color: var(--muted); }
+  .card .f { font-size: 11px; color: var(--muted); }
+  .empty { font-size: 14px; color: var(--muted); padding: 20px 0; }
+  .pager { display: flex; gap: 10px; justify-content: center; align-items: center; margin: 20px 0; font-size: 14px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ url_for('friends.friends_page') }}">← Friends</a></div>
+<div class="head">
+  <h1>{{ name }}’s collection</h1>
+  <details class="manage"><summary>Rename or remove</summary>
+    <form method="post" action="{{ url_for('friends.rename', friend_id=friend.id) }}">
+      <input type="text" name="nickname" value="{{ friend.nickname or '' }}" placeholder="{{ friend.name }}" maxlength="100" aria-label="Name">
+      <button type="submit">Rename</button></form>
+    <form method="post" action="{{ url_for('friends.remove', friend_id=friend.id) }}"
+          onsubmit="return confirm('Remove {{ name|e }}’s collection from EncycloMedia? Your own catalog isn’t changed.')">
+      <button type="submit" class="danger">Remove {{ name }}’s collection</button></form>
+    <p>To see {{ name }}’s newest additions, ask for a new share file and open it on the Friends page.</p>
+  </details>
+</div>
+<div class="when">Shared {{ nice_date(friend.shared_at) or 'on an unknown date' }}{% if friend.app_version %} from EncycloMedia {{ friend.app_version }}{% endif %} · opened {{ nice_date(friend.opened_at) }}</div>
+
+{% set t = totals[media_type or 'all'] %}
+<div class="tiles" role="group" aria-label="Compare">
+  {% for key, n in (('all', t.theirs), ('both', t.both), ('theirs', t.only_theirs), ('mine', t.only_mine)) %}
+  <a class="tile {{ 'on' if show == key }}" href="{{ page_url(show=key if key != 'all' else None, page=None) }}">
+    <div class="n">{{ n }}</div><div class="label">{{ shows[key] }}</div></a>
+  {% endfor %}
+</div>
+{% if t.theirs and t.mine %}
+<p class="overlap">You have <b>{{ t.both }}</b> of {{ name }}’s {{ t.theirs }} {{ TYPE_PLURAL[media_type] if media_type else 'items' }};
+  {{ t.overlap }}% of everything either of you has is in both collections.</p>
+{% endif %}
+
+<nav class="types" aria-label="Media types">
+  <a href="{{ page_url(type=None, page=None) }}" class="{{ 'on' if not media_type }}">All</a>
+  {% for ty in types %}
+  <a href="{{ page_url(type=ty, page=None) }}" class="{{ 'on' if media_type == ty }}">{{ TYPE_TITLE[ty] }}{% if totals[ty].theirs %}<span class="n">{{ totals[ty].theirs }}</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+
+<form class="find" method="get" action="{{ url_for('friends.friend_page', friend_id=friend.id) }}">
+  {% if media_type %}<input type="hidden" name="type" value="{{ media_type }}">{% endif %}
+  {% if show != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
+  <input type="search" name="q" value="{{ q }}" placeholder="Find a title or creator" aria-label="Find">
+  <button type="submit">Find</button>
+</form>
+
+{% if cards %}
+<div class="count">{{ card_total }} {{ 'match' if card_total == 1 else 'matches' }}{% if q %} for “{{ q }}”{% endif %}{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</div>
+<div class="grid">
+  {% for card in cards %}{% set it = card.item %}
+  <a class="card" href="{{ card.link }}">
+    <div class="art {{ it.media_type }}">
+      {% if card.cover %}<img src="{{ card.cover }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
+      {% if not card.cover %}<div class="ph ph-{{ placeholder(it).n }}" aria-hidden="true"><b>{{ it.title }}</b>{% if it.creator %}<span>{{ it.creator }}</span>{% endif %}</div>{% endif %}
+      {% if card.mine %}<span class="badge">Only you</span>
+      {% elif card.matches %}<span class="badge both">You have this</span>{% endif %}
+    </div>
+    <div class="t">{{ it.title }}</div>
+    {% if it.creator %}<div class="c">{{ it.creator }}{% if it.year %} · {{ it.year }}{% endif %}</div>{% elif it.year %}<div class="c">{{ it.year }}</div>{% endif %}
+    {% set formats = card.formats|select|unique|list %}
+    {% if formats %}<div class="f">{{ formats|join(' · ') }}</div>{% endif %}
+  </a>
+  {% endfor %}
+</div>
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a class="btn" href="{{ page_url(page=page - 1) }}">← Previous</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn" href="{{ page_url(page=page + 1) }}">Next →</a>{% endif %}
+</div>
+{% endif %}
+{% else %}
+<p class="empty">{% if q %}Nothing matches “{{ q }}” here.{% elif show == 'both' %}You don’t have any of the same things yet.{% elif show == 'theirs' %}You have everything {{ name }} has.{% elif show == 'mine' %}{{ name }} has everything you have.{% else %}{{ name }} didn’t share anything here.{% endif %}</p>
+{% endif %}
+{% endblock %}

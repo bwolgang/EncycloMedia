@@ -29,7 +29,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 
-from . import covers, genre_tree
+from . import covers, genre_tree, sharing
 from .duplicates import DuplicateIndex, item_code, text_key
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
@@ -362,6 +362,7 @@ class Catalog:
         """Create a fresh database, or upgrade a version-1 database in place."""
         version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         self.conn.executescript(SCHEMA)
+        self.conn.executescript(sharing.SCHEMA)   # friends' shared collections
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(items)")}
         for col, ddl in (("extra", "TEXT NOT NULL DEFAULT '{}'"), ("extra_text", "TEXT"), ("updated_at", "TEXT")):
             if col not in cols:  # database created by the original single-file script

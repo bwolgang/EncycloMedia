@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Friends · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0 0 4px; }
+  .intro { font-size: 14px; color: var(--muted); margin: 0 0 22px; max-width: 700px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; margin-bottom: 18px; }
+  section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  section.panel h2 { font-size: 17px; margin: 0 0 4px; }
+  section.panel > p { font-size: 14px; color: var(--muted); margin: 0 0 12px; }
+  .field { display: grid; gap: 3px; font-size: 13px; color: var(--muted); margin-bottom: 12px; max-width: 320px; }
+  fieldset.choose { border: 0; padding: 0; margin: 0 0 12px; }
+  fieldset.choose legend { font-size: 13px; color: var(--muted); padding: 0; margin-bottom: 6px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; }
+  .checks label, .opt { display: flex; align-items: center; gap: 6px; }
+  .checks input, .opt input { width: auto; margin: 0; }
+  .checks .n { color: var(--muted); font-size: 12px; }
+  .opt { font-size: 14px; margin: 0 0 6px; }
+  .opt .hint { color: var(--muted); font-size: 12px; }
+  .private { font-size: 12px; color: var(--muted); margin: 10px 0 14px; }
+  .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 22px 14px; text-align: center; font-size: 14px;
+    color: var(--muted); margin-bottom: 12px; }
+  .drop.over { border-color: var(--accent); color: var(--ink); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .drop b { color: var(--ink); }
+  .drop input[type=file] { margin-top: 10px; max-width: 100%; }
+  .drop .picked { margin-top: 8px; color: var(--ink); }
+  h2.list { font-size: 17px; margin: 8px 0 10px; }
+  .friend-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  a.friend { display: block; text-decoration: none; color: inherit; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 14px 16px; }
+  a.friend:hover { border-color: var(--accent); }
+  a.friend b { font-size: 17px; }
+  a.friend .what { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  a.friend .when { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .none { font-size: 14px; color: var(--muted); }
+</style>
+{% endblock %}
+{% block content %}
+<h1>Friends</h1>
+<p class="intro">Share your collection with a friend as a file, and open theirs to see what you both have,
+  what only they have and what only you have. Each of you keeps your own catalog; nothing is sent anywhere
+  except the file you choose to send.</p>
+
+<div class="two">
+<section class="panel" id="share">
+  <h2>Share your collection</h2>
+  <p>Download a file of your collection and send it to a friend however you like: by email, in a message,
+    with AirDrop or on a USB stick. They open it on their own Friends page.</p>
+  {% if counts %}
+  <form method="post" action="{{ url_for('friends.share') }}">
+    <label class="field">Your name, as your friend will see it
+      <input type="text" name="name" value="{{ share_name }}" required maxlength="100" placeholder="e.g. Ben" autocomplete="given-name"></label>
+    <fieldset class="choose"><legend>What to share</legend>
+      <div class="checks">
+        {% for t in MEDIA_TYPES if counts.get(t) %}
+          <label><input type="checkbox" name="types" value="{{ t }}" checked> {{ TYPE_TITLE[t] }} <span class="n">{{ counts[t] }}</span></label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <label class="opt"><input type="checkbox" name="covers" value="1" checked> Include cover pictures
+      <span class="hint">(small copies; makes the file bigger)</span></label>
+    <label class="opt"><input type="checkbox" name="notes" value="1"> Include your notes and tags</label>
+    <p class="private">Never shared: where each copy is kept, where it came from, its condition, and what you’ve lent.</p>
+    <button type="submit" class="primary">Download share file</button>
+  </form>
+  {% else %}
+  <p class="none">Add some items to your catalog first.</p>
+  {% endif %}
+</section>
+
+<section class="panel" id="open">
+  <h2>Open a friend’s collection</h2>
+  <p>Open the file a friend sent you (it ends in “{{ ext }}”). It’s kept apart from your own catalog. Opening a
+    newer file from the same friend updates their collection here.</p>
+  <form method="post" action="{{ url_for('friends.open_share') }}" enctype="multipart/form-data" id="openForm">
+    <div class="drop" id="shareDrop"><b>Drop the file here</b>, or choose it:<br>
+      <input type="file" name="share_file" id="shareFile" accept="{{ ext }},.zip" required>
+      <div class="picked" id="picked" aria-live="polite"></div></div>
+    <button type="submit" class="primary">Open collection</button>
+  </form>
+</section>
+</div>
+
+<h2 class="list">Friends’ collections</h2>
+{% if friends %}
+<div class="friend-list">
+  {% for f in friends %}
+  <a class="friend" href="{{ url_for('friends.friend_page', friend_id=f.id) }}">
+    <b>{{ f.display_name }}</b>{% if f.nickname and f.nickname != f.name %} <span class="what">({{ f.name }})</span>{% endif %}
+    <div class="what">{% for t in MEDIA_TYPES if f.counts.get(t) %}{{ f.counts[t] }} {{ TYPE_PLURAL[t] if f.counts[t] != 1 or t == 'music' else ITEM_NOUN[t] }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+    <div class="when">Shared {{ nice_date(f.shared_at) or 'on an unknown date' }} · opened {{ nice_date(f.opened_at) }}</div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<p class="none">No friends’ collections yet. When a friend sends you their file, open it above.</p>
+{% endif %}
+
+<script>
+// Drop the share file onto the box, or choose it; either way it's opened straight away.
+(function () {
+  var zone = document.getElementById('shareDrop'), input = document.getElementById('shareFile');
+  var form = document.getElementById('openForm'), picked = document.getElementById('picked');
+  var depth = 0;
+  input.addEventListener('change', function () { if (input.files.length) { picked.textContent = 'Opening ' + input.files[0].name + '…'; form.submit(); } });
+  zone.addEventListener('dragenter', function (e) { e.preventDefault(); depth++; zone.classList.add('over'); });
+  zone.addEventListener('dragover', function (e) { e.preventDefault(); });
+  zone.addEventListener('dragleave', function () { if (--depth <= 0) { depth = 0; zone.classList.remove('over'); } });
+  zone.addEventListener('drop', function (e) {
+    e.preventDefault(); depth = 0; zone.classList.remove('over');
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) { picked.textContent = 'Drop the file itself, from Finder or File Explorer.'; return; }
+    picked.textContent = 'Opening ' + file.name + '…';
+    var data = new FormData(); data.append('share_file', file, file.name);
+    fetch(form.getAttribute('action'), {method: 'POST', body: data, credentials: 'same-origin'})
+      .then(function (r) { return r.text().then(function (html) {   // show the page that comes back, with its message
+        history.replaceState(null, '', r.url); document.open(); document.write(html); document.close(); }); })
+      .catch(function () { picked.textContent = 'That didn’t get through. Try choosing the file instead.'; });
+  });
+  // A drop beside the box mustn't open the file in place of the page.
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
+})();
+</script>
+{% endblock %}

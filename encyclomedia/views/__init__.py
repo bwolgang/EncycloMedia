@@ -10,10 +10,27 @@
     backups      the Backups page: back up, download, restore
     bulk         bulk edits from the browse pages' Select mode
     stats        the Stats page
+    friends      sharing your collection, opening a friend's, and comparing them
     network      phone access: the PIN page, and turning it on and off
     settings     the Settings page, the packaged app's ping and Quit
     api          JSON used by the pages' JavaScript
 """
-from . import api, backups, browse, bulk, collections, data, genres, items, loans, network, sets, settings, stats
+from . import (
+                              api,
+                              backups,
+                              browse,
+                              bulk,
+                              collections,
+                              data,
+                              friends,
+                              genres,
+                              items,
+                              loans,
+                              network,
+                              sets,
+                              settings,
+                              stats,
+)
 
-BLUEPRINTS = [m.bp for m in (browse, items, sets, loans, collections, genres, data, backups, bulk, stats, network, settings, api)]
+BLUEPRINTS = [m.bp for m in (browse, items, sets, loans, collections, friends, genres, data, backups, bulk, stats,
+                              network, settings, api)]

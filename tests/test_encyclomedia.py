@@ -3993,3 +3993,165 @@ def test_a_picture_dragged_from_a_web_page_becomes_the_cover(cat, monkeypatch):
         client.post("/add", data={"media_type": "movie", "title": title, "cover_url": link, "cover_download": link})
         saved = Catalog(cat.db_path).search(title)[0]["extra"].get("cover_url")
         assert (not saved) if expect is None else saved.startswith(expect), (link, saved)
+
+
+# --------------------------------------------------------------------------- sharing with friends
+import zipfile  # noqa: E402
+
+from encyclomedia import sharing  # noqa: E402
+from encyclomedia.catalog import MEDIA_TYPES  # noqa: E402
+
+
+def _two_collections(tmp_path):
+    ben, conor = Catalog(tmp_path / "ben.db"), Catalog(tmp_path / "conor.db")
+    ben.add("book", "Dune", creator="Frank Herbert", year=1965, format="Paperback",
+            extra={"isbn": "0441013597", "location": "Bedroom shelf", "origin": "Gift from Dad", "condition": "Worn"},
+            notes="Read it twice", tags="favourite")
+    ben.add("book", "Piranesi", creator="Susanna Clarke")
+    ben.add("music", "Aja", creator="Steely Dan", format="Vinyl")
+    ben.add("music", "Aja", creator="Steely Dan", format="CD")
+    ben.add("movie", "Arrival", creator="Denis Villeneuve", extra={"cover_url": "https://img.example/arrival.jpg"})
+    conor.add("book", "Dune", creator="Frank Herbert", format="Hardcover", extra={"isbn": "9780441013593"})
+    conor.add("music", "Aja", creator="Steely Dan", format="CD")
+    conor.add("game", "Hades", creator="Supergiant Games")
+    return ben, conor
+
+
+def test_a_share_file_leaves_out_private_details(tmp_path):
+    ben, _ = _two_collections(tmp_path)
+    item = ben.list("book")[0]
+    ben.set_cover_image(item["id"], _jpeg_bytes())
+    data = sharing.build(ben, "Ben", ["book", "music", "movie"])
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        doc = json.loads(z.read("collection.json"))
+        assert [n for n in z.namelist() if n.startswith("covers/")] == ["covers/1.jpg"]
+    text = json.dumps(doc)
+    for private in ("Bedroom shelf", "Gift from Dad", "Worn", "Read it twice", "favourite"):
+        assert private not in text
+    assert doc["name"] == "Ben" and doc["format"] == "encyclomedia-share" and len(doc["items"]) == 5
+    dune = next(i for i in doc["items"] if i["title"] == "Dune")
+    assert dune["extra"] == {"isbn": "0441013597"} and dune["cover"] == "covers/1.jpg"
+    assert next(i for i in doc["items"] if i["title"] == "Arrival")["cover"] == "https://img.example/arrival.jpg"
+    # Notes and tags only when asked; only the chosen types; the same share id every time.
+    again = json.loads(zipfile.ZipFile(io.BytesIO(sharing.build(ben, "Ben", ["book"], include_notes=True,
+                                                               include_covers=False))).read("collection.json"))
+    assert {i["media_type"] for i in again["items"]} == {"book"} and again["share_id"] == doc["share_id"]
+    assert next(i for i in again["items"] if i["title"] == "Dune")["notes"] == "Read it twice"
+    assert ben.settings()["share_name"] == "Ben"
+    with pytest.raises(sharing.ShareError):
+        sharing.build(ben, " ", ["book"])
+    with pytest.raises(sharing.ShareError):
+        sharing.build(ben, "Ben", ["game"])                       # nothing of that type
+    assert sharing.file_name("Ben", datetime(2026, 12, 16)) == "Ben's collection 2026-12-16.encyclomedia"
+    assert sharing.file_name('a/b:c*"', datetime(2026, 12, 16)) == "abc's collection 2026-12-16.encyclomedia"
+
+
+def test_opening_and_comparing_a_friends_collection(tmp_path):
+    ben, conor = _two_collections(tmp_path)
+    ben.set_cover_image(ben.list("book")[0]["id"], _jpeg_bytes())
+    data = sharing.build(ben, "Ben", ["book", "music", "movie"])
+    friend_id, new = sharing.open_share(conor, data)
+    assert new and sharing.friend(conor, friend_id)["counts"] == {"book": 2, "music": 2, "movie": 1}
+    assert conor.counts() == {"book": 1, "music": 1, "game": 1}          # Conor's own catalog is untouched
+    dune = next(i for i in sharing.friend_items(conor, friend_id) if i["title"] == "Dune")
+    assert sharing.cover_path(conor, friend_id, dune["cover"]).read_bytes()[:2] == b"\xff\xd8"
+
+    cmp = sharing.compare(conor.list(), sharing.friend_items(conor, friend_id))
+    both = sorted({i["title"] for i, found in cmp["theirs"] if found})
+    assert both == ["Aja", "Dune"]          # another edition (ISBN-10 vs 13) and another format still match
+    assert [i["title"] for i in cmp["only_mine"]] == ["Hades"]
+    totals = sharing.summary(cmp, MEDIA_TYPES)
+    assert totals["all"] == {"theirs": 4, "both": 2, "only_theirs": 2, "only_mine": 1, "mine": 3, "overlap": 40}
+    assert totals["music"]["theirs"] == 1                                # Ben's two Ajas are one album
+
+    # A newer file from Ben replaces the old one; it's still the same friend.
+    ben.add("book", "The Hobbit", creator="J. R. R. Tolkien")
+    sharing.rename(conor, friend_id, "Benjamin")
+    again, new = sharing.open_share(conor, sharing.build(ben, "Ben", ["book"]))
+    assert again == friend_id and not new
+    f = sharing.friend(conor, friend_id)
+    assert f["display_name"] == "Benjamin" and f["counts"] == {"book": 3}
+    assert sharing.cover_path(conor, friend_id, dune["cover"]) is None   # the old covers were cleared
+
+    with pytest.raises(sharing.ShareError, match="your own collection"):
+        sharing.open_share(ben, data)
+    assert sharing.remove(conor, friend_id) and sharing.friends(conor) == []
+    assert conor.counts() == {"book": 1, "music": 1, "game": 1}
+
+
+def test_a_share_file_from_someone_else_is_checked(tmp_path):
+    cat = Catalog(tmp_path / "c.db")
+
+    def zipped(doc, extra_files=()):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("collection.json", json.dumps(doc))
+            for name, body in extra_files:
+                z.writestr(name, body)
+        return buf.getvalue()
+    good = {"format": "encyclomedia-share", "version": 1, "share_id": "abc", "name": "Conor", "items": []}
+    for bad, message in ((b"not a zip", "isn't a shared"), (zipped({"format": "other"}), "isn't a shared"),
+                         (zipped({**good, "version": 99}), "newer version"),
+                         (zipped({**good, "items": "nope"}), "damaged")):
+        with pytest.raises(sharing.ShareError, match=message):
+            sharing.read(bad)
+    # Odd entries are skipped or cleaned up rather than trusted.
+    items = [{"media_type": "book", "title": "Dune", "year": "1965", "extra": {"location": "Conor's shelf", "isbn": 123},
+              "cover": "../../etc/passwd"},
+             {"media_type": "hologram", "title": "From the future"},
+             {"media_type": "movie", "title": ""},
+             {"media_type": "movie", "title": "Alien", "cover": "covers/2.jpg"},
+             "junk"]
+    data = zipped({**good, "items": items}, [("covers/2.jpg", _jpeg_bytes()), ("../escape.jpg", _jpeg_bytes()),
+                                             ("covers/3.jpg", b"not a picture")])
+    friend_id, _ = sharing.open_share(cat, data)
+    got = sharing.friend_items(cat, friend_id)
+    assert [i["title"] for i in got] == ["Dune", "Alien"]
+    dune, alien = got
+    assert dune["year"] is None and dune["extra"] == {"isbn": "123"} and dune["cover"] is None
+    assert sharing.cover_path(cat, friend_id, alien["cover"]) is not None
+    assert not (tmp_path / "escape.jpg").exists()
+    assert sharing.cover_path(cat, friend_id, "../../c.db") is None
+
+
+def test_friends_pages(tmp_path):
+    ben, conor = _two_collections(tmp_path)
+    ben_app = create_app(ben.db_path).test_client()
+    page = ben_app.get("/friends").get_data(as_text=True)
+    assert "Share your collection" in page and 'value="music" checked' in page
+    resp = ben_app.post("/friends/share", data={"name": "Ben", "types": ["book", "movie"], "covers": "1"})
+    assert resp.status_code == 200 and "Ben" in resp.headers["Content-Disposition"]
+    assert ".encyclomedia" in resp.headers["Content-Disposition"]
+    shared = resp.data
+    assert ben_app.post("/friends/share", data={"name": "", "types": ["book"]}).status_code == 302
+
+    client = create_app(conor.db_path).test_client()
+    resp = client.post("/friends/open", data={"share_file": (io.BytesIO(shared), "Ben's collection.encyclomedia")},
+                       content_type="multipart/form-data")
+    friend_id = int(resp.headers["Location"].rstrip("/").split("/")[-1])
+    page = client.get(f"/friends/{friend_id}").get_data(as_text=True)
+    assert "Ben’s collection" in page and "Everything Ben has" in page and "You have this" in page
+    assert "Piranesi" in page and "Hades" not in page
+    only_ben = client.get(f"/friends/{friend_id}?show=theirs").get_data(as_text=True)
+    assert "Piranesi" in only_ben and "Arrival" in only_ben and "Dune" not in only_ben
+    only_conor = client.get(f"/friends/{friend_id}?show=mine").get_data(as_text=True)
+    assert "Hades" in only_conor and "Aja" in only_conor and "Piranesi" not in only_conor   # music wasn't shared
+    assert "Piranesi" not in client.get(f"/friends/{friend_id}?q=dune").get_data(as_text=True)
+    assert "Arrival" in client.get(f"/friends/{friend_id}?type=movie").get_data(as_text=True)
+
+    piranesi = next(i for i in sharing.friend_items(Catalog(conor.db_path), friend_id) if i["title"] == "Piranesi")
+    item_page = client.get(f"/friends/{friend_id}/item/{piranesi['id']}").get_data(as_text=True)
+    assert "You don’t have this book." in item_page and "Susanna Clarke" in item_page
+    form = client.get(f"/add?friend={friend_id}&from_item={piranesi['id']}").get_data(as_text=True)
+    assert 'value="Piranesi"' in form and 'value="Susanna Clarke"' in form
+    dune = next(i for i in sharing.friend_items(Catalog(conor.db_path), friend_id) if i["title"] == "Dune")
+    assert "You have this too." in client.get(f"/friends/{friend_id}/item/{dune['id']}").get_data(as_text=True)
+
+    bad = client.post("/friends/open", data={"share_file": (io.BytesIO(b"nope"), "x.encyclomedia")},
+                      content_type="multipart/form-data", follow_redirects=True).get_data(as_text=True)
+    assert "isn&#39;t a shared EncycloMedia collection" in bad or "isn't a shared EncycloMedia collection" in bad
+    assert "Ben" in client.get("/friends").get_data(as_text=True)
+    client.post(f"/friends/{friend_id}/rename", data={"nickname": "Benny"})
+    assert "Benny’s collection" in client.get(f"/friends/{friend_id}").get_data(as_text=True)
+    client.post(f"/friends/{friend_id}/remove")
+    assert client.get(f"/friends/{friend_id}").status_code == 404

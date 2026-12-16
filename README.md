@@ -83,6 +83,7 @@ Use a new number for every release rather than moving an old tag. For a small fi
 | `backup.py` | Backups: making, listing, pruning and restoring them |
 | `network.py` | Phone access: the server for your home network, the PIN, and the checks on every request |
 | `updates.py` | Update notices: the daily check for a newer release on GitHub |
+| `sharing.py` | Sharing your collection as a file, opening a friend's, and comparing the two |
 | `__main__.py` | Command line interface |
 | `app.py` | Double-click launcher: starts the web interface and opens the browser |
 | `packaging/` | Builds the app for sharing (PyInstaller recipe, build scripts, icon, START HERE.txt) |
@@ -294,6 +295,33 @@ record while you're at the shelf, or to scan barcodes from the couch.
 - Also protected, phone access or not: forms can only be sent from EncycloMedia's own pages, so another website
   open in your browser can't change your catalog, and EncycloMedia only answers to IP addresses, `localhost` and
   local network names. Each catalog has its own random key for signing the sign-in cookie.
+
+### Sharing with friends
+Show a friend what's in your collection, and compare it with theirs. EncycloMedia runs on each person's own
+computer, so a collection is shared as a file. Find it in the menu under **Friends**.
+
+1. **Share yours:** type your name, tick what to share (Books, Music, Movies, TV, Games), and click **Download
+   share file**. You get a file like `Ben's collection 2026-12-16.encyclomedia`. Send it however you like: by
+   email, in a message, with AirDrop or on a USB stick.
+2. **Your friend opens it** on their own Friends page (drop it on the box, or choose it). It's kept apart from
+   their catalog as "Ben's collection".
+3. **Compare:** their page shows four numbers, each of which filters the covers below it: **Everything Ben
+   has**, **You both have**, **Only Ben has** and **Only you have**. There's also a type filter, a search box,
+   and how much of your collections overlap. Items you both own are marked **You have this**.
+4. **Click any item** for its details, whether you have it too (with a link to your copy), and **Add it to your
+   catalog**, which fills in the add form with its details.
+
+What counts as having the same thing: the same media type, and the same ISBN or barcode, or the same title and
+creator. Other editions and formats count, so your Aja on vinyl matches a friend's Aja on CD, and a paperback
+matches the hardcover.
+
+- **Private details aren't shared:** where each copy is kept, where it came from, its condition and your loans.
+  Notes and tags are left out unless you tick **Include your notes and tags**.
+- **Cover pictures** you uploaded go in as small copies (untick **Include cover pictures** for a smaller
+  file); covers from the web go in as their links.
+- **A share file is a snapshot.** When you've added more, share again. Opening the newer file replaces your
+  friend's old copy of your collection, since every file you share carries the same hidden id.
+- **Rename or remove** a friend's collection from their page. Removing it never touches your own catalog.
 
 ### Updates
 Once a day, EncycloMedia asks GitHub for its newest release. When there's a newer version than the one you're
