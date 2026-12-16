@@ -84,6 +84,18 @@
   form.collect select, form.collect input { flex: 1 1 200px; width: auto; }
   section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
   section { margin-bottom: 24px; }
+  /* About / Your stuff */
+  .item-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 4px 0 20px; }
+  .item-tabs[hidden] { display: none; }
+  .item-tabs [role=tab] { font: inherit; font-size: 14px; font-weight: 600; background: none; border: 0; border-radius: 0;
+    border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 9px 14px; color: var(--muted); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; }
+  .item-tabs [role=tab]:hover { color: var(--ink); }
+  .item-tabs [role=tab][aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); }
+  .item-tabs [role=tab]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tab-note { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--line); color: var(--ink); }
+  .tab-note.late { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); }
+  @media (max-width: 640px) { .item-tabs [role=tab] { flex: 1; justify-content: center; } }
   .people { display: flex; flex-wrap: wrap; gap: 6px; }
   .people .chip { font-size: 13px; padding: 2px 11px; }
   ol.tracks { margin: 0; padding: 0; list-style: none; counter-reset: t; columns: 2; column-gap: 32px; }
@@ -225,6 +237,16 @@
       </div>
     {% endif %}
 
+    {% set copy_labels = ('Format', label('edition_year')) %}
+    {% set work_details = details|rejectattr(0, 'in', copy_labels)|list %}
+    {% set copy_facts = details|selectattr(0, 'in', copy_labels)|list %}
+    <div class="item-tabs" role="tablist" aria-label="About this {{ ITEM_NOUN[t] }} or your copy" hidden>
+      <button type="button" role="tab" id="tab-about" aria-controls="panel-about" aria-selected="true">About</button>
+      <button type="button" role="tab" id="tab-yours" aria-controls="panel-yours" aria-selected="false" tabindex="-1">Your stuff
+        {%- if loan %} <span class="tab-note late">On loan</span>{% elif copies|length > 1 %} <span class="tab-note">{{ copies|length }} copies</span>{% endif %}</button>
+    </div>
+
+    <div class="tab-panel" id="panel-about" role="tabpanel" aria-labelledby="tab-about">
     {% if item.extra.synopsis %}
       <section class="synopsis-section">
         <h2>Synopsis</h2>
@@ -255,10 +277,87 @@
       </section>
     {% endif %}
 
-    {% if details %}
+    {% if work_details %}
       <dl class="facts">
-        {% for k, v in details %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+        {% for k, v in work_details %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
       </dl>
+    {% endif %}
+
+    {% if item.extra.cast %}
+      <section>
+        <h2>Cast</h2>
+        <div class="people">
+          {% for person in split_list(item.extra.cast, ',') %}
+            <a class="chip" href="{{ url_for('browse.index', q=person) }}" title="Search your catalog for {{ person }}">{{ person }}</a>
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
+
+    {% if item.extra.tracklist %}
+      <section>
+        <h2>Track list</h2>
+        <ol class="tracks">
+          {% for track in split_list(item.extra.tracklist, ';') %}<li>{{ track }}</li>{% endfor %}
+        </ol>
+      </section>
+    {% endif %}
+
+    {% if not (item.extra.synopsis or credits|length > 1 or work_details or item.extra.cast or item.extra.tracklist) %}
+      <p class="muted empty-copy">Nothing more about this {{ ITEM_NOUN[t] }} yet.
+        <a href="{{ url_for('items.edit', item_id=item.id) }}">Edit it</a> to add details, or use Auto-fill there.</p>
+    {% endif %}
+    </div>
+
+    <div class="tab-panel" id="panel-yours" role="tabpanel" aria-labelledby="tab-yours">
+    <section>
+      <h2>Your copy{% if holder %} <span style="text-transform:none;letter-spacing:0">(the set's)</span>{% endif %}</h2>
+      {% if copy_facts or copy_details %}
+        <dl class="facts copy">
+          {% if item.format %}<dt>Format</dt><dd>{{ item.format }}</dd>{% endif %}
+          {% set edition_year = item.extra.edition_year %}
+          {% if edition_year and not copy_details|selectattr(0, 'equalto', 'edition')|list %}<dt>Edition year</dt><dd>{{ edition_year }}</dd>{% endif %}
+          {% for field, name, value in copy_details %}
+            <dt>{{ name }}</dt>
+            <dd>
+              {% if field in ('location', 'origin') %}
+                <a href="{{ url_for('browse.index', **{field: value}) }}"
+                   title="Everything with this {{ name|lower }}">{{ value }}</a>
+              {% else %}<span class="{{ 'multiline' if field == 'condition' }}">{{ value }}</span>{% endif %}
+            </dd>
+            {% if field == 'edition' and edition_year %}<dt>Edition year</dt><dd>{{ edition_year }}</dd>{% endif %}
+          {% endfor %}
+        </dl>
+      {% elif holder %}
+        <p class="muted empty-copy">Recorded on the set,
+          <a href="{{ url_for('items.item', item_id=holder.set.id) }}">{{ holder.set.title }}</a>. Nothing recorded there yet.</p>
+      {% else %}
+        <p class="muted empty-copy">No format, edition, location, origin or condition recorded yet.
+          <a href="{{ url_for('items.edit', item_id=item.id) }}">Add them</a></p>
+      {% endif %}
+    </section>
+
+    {% if copies|length > 1 %}
+    <section id="copies">
+      <h2>Your copies <span class="copies-n">{{ copies|length }}</span></h2>
+      <ul class="copies">
+        {% for c in copies %}
+        {% set out = copy_loans.get(c.id) %}
+        <li class="{{ 'this' if c.id == item.id }}">
+          <div>
+            {% if c.id == item.id %}<b>{{ copy_label(c, loop.index) }}</b> <span class="this-mark">this copy</span>
+            {% else %}<b><a href="{{ url_for('items.item', item_id=c.id) }}">{{ copy_label(c, loop.index) }}</a></b>{% endif %}
+            {% set bits = [c.extra.edition if c.extra.edition and c.extra.edition not in copy_label(c, loop.index) else None,
+                           c.extra.edition_year, c.extra.label if c.media_type == 'music' else c.extra.publisher]|select|list %}
+            {% if bits %}<div class="copy-sub">{{ bits|join(' · ') }}</div>{% endif %}
+          </div>
+          <div class="copy-status {{ ('out overdue' if out.overdue else 'out') if out }}">
+            {% if out %}On loan to {{ out.borrower }}{% elif c.extra.location %}{{ c.extra.location }}{% else %}In your collection{% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
     {% endif %}
 
     {% if not holder %}
@@ -375,52 +474,6 @@
     </section>
     {% endif %}
 
-    {% if copies|length > 1 %}
-    <section id="copies">
-      <h2>Your copies <span class="copies-n">{{ copies|length }}</span></h2>
-      <ul class="copies">
-        {% for c in copies %}
-        {% set out = copy_loans.get(c.id) %}
-        <li class="{{ 'this' if c.id == item.id }}">
-          <div>
-            {% if c.id == item.id %}<b>{{ copy_label(c, loop.index) }}</b> <span class="this-mark">this copy</span>
-            {% else %}<b><a href="{{ url_for('items.item', item_id=c.id) }}">{{ copy_label(c, loop.index) }}</a></b>{% endif %}
-            {% set bits = [c.extra.edition if c.extra.edition and c.extra.edition not in copy_label(c, loop.index) else None,
-                           c.extra.edition_year, c.extra.label if c.media_type == 'music' else c.extra.publisher]|select|list %}
-            {% if bits %}<div class="copy-sub">{{ bits|join(' · ') }}</div>{% endif %}
-          </div>
-          <div class="copy-status {{ ('out overdue' if out.overdue else 'out') if out }}">
-            {% if out %}On loan to {{ out.borrower }}{% elif c.extra.location %}{{ c.extra.location }}{% else %}In your collection{% endif %}
-          </div>
-        </li>
-        {% endfor %}
-      </ul>
-    </section>
-    {% endif %}
-
-    <section>
-      <h2>Your copy{% if holder %} <span style="text-transform:none;letter-spacing:0">(the set's)</span>{% endif %}</h2>
-      {% if copy_details %}
-        <dl class="facts copy">
-          {% for field, name, value in copy_details %}
-            <dt>{{ name }}</dt>
-            <dd>
-              {% if field in ('location', 'origin') %}
-                <a href="{{ url_for('browse.index', **{field: value}) }}"
-                   title="Everything with this {{ name|lower }}">{{ value }}</a>
-              {% else %}<span class="{{ 'multiline' if field == 'condition' }}">{{ value }}</span>{% endif %}
-            </dd>
-          {% endfor %}
-        </dl>
-      {% elif holder %}
-        <p class="muted empty-copy">Recorded on the set,
-          <a href="{{ url_for('items.item', item_id=holder.set.id) }}">{{ holder.set.title }}</a>. Nothing recorded there yet.</p>
-      {% else %}
-        <p class="muted empty-copy">No edition, location, origin or condition recorded yet.
-          <a href="{{ url_for('items.edit', item_id=item.id) }}">Add them</a></p>
-      {% endif %}
-    </section>
-
     <section id="circulation" class="circulation">
       <h2>Circulation</h2>
       <div class="circ-box">
@@ -510,26 +563,6 @@
       </form>
     </section>
 
-    {% if item.extra.cast %}
-      <section>
-        <h2>Cast</h2>
-        <div class="people">
-          {% for person in split_list(item.extra.cast, ',') %}
-            <a class="chip" href="{{ url_for('browse.index', q=person) }}" title="Search your catalog for {{ person }}">{{ person }}</a>
-          {% endfor %}
-        </div>
-      </section>
-    {% endif %}
-
-    {% if item.extra.tracklist %}
-      <section>
-        <h2>Track list</h2>
-        <ol class="tracks">
-          {% for track in split_list(item.extra.tracklist, ';') %}<li>{{ track }}</li>{% endfor %}
-        </ol>
-      </section>
-    {% endif %}
-
     {% if item.tags %}
       <section>
         <h2>Tags</h2>
@@ -549,6 +582,7 @@
     <p class="stamp">
       Added {{ (item.added_at or '')[:10] }}{% if item.updated_at %} · Last edited {{ item.updated_at[:10] }}{% endif %}
     </p>
+    </div>
   </div>
 </article>
 
@@ -571,6 +605,47 @@
 </section>
 {% endif %}
 <script>
+// About / Your stuff tabs. Without the script both are simply shown one after the other.
+(function () {
+  var bar = document.querySelector('.item-tabs');
+  if (!bar) return;
+  var tabs = Array.prototype.slice.call(bar.querySelectorAll('[role=tab]'));
+  function show(name, focus) {
+    tabs.forEach(function (tab) {
+      var on = tab.id === 'tab-' + name;
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = !on;
+      if (on && focus) tab.focus();
+    });
+  }
+  // A link to a section (#circulation, #part-3...) opens the tab it's on.
+  function fromHash() {
+    var target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    var panel = target && target.closest('.tab-panel');
+    if (location.hash === '#yours' || location.hash === '#about') show(location.hash.slice(1));
+    else if (panel) { show(panel.id.replace('panel-', '')); target.scrollIntoView(); }
+    else show('about');
+  }
+  bar.hidden = false;
+  tabs.forEach(function (tab, i) {
+    tab.addEventListener('click', function () {
+      var name = tab.id.replace('tab-', '');
+      show(name);
+      history.replaceState(null, '', name === 'about' ? location.pathname + location.search : '#' + name);
+    });
+    tab.addEventListener('keydown', function (e) {   // arrow keys move between tabs
+      var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      var next = tabs[(i + step + tabs.length) % tabs.length];
+      next.click(); next.focus();
+    });
+  });
+  window.addEventListener('hashchange', fromHash);
+  fromHash();
+})();
+
 // Edit on a set's part opens its edit panel.
 document.querySelectorAll('[data-part-edit]').forEach(btn => btn.addEventListener('click', () => {
   const panel = btn.closest('li').querySelector('.part-edit');

@@ -146,6 +146,11 @@ The tabs along the top switch between **All** and a page for each media type:
   you leave without saving.
 - **Export CSV** on a type page exports just that type (`/export.csv?type=music`).
 - An item's details page highlights its tab, and its breadcrumb and genre chips lead back to its type page.
+- A details page has two tabs below the title. **About** is the work itself: synopsis, credits, facts like the
+  year and ISBN, cast and track list. **Your stuff** is your own: your copy (format, edition, location, origin,
+  condition), other copies, a set's contents, loans, collections, tags and notes. The Your stuff tab says
+  **On loan** when it's lent out. Links to a section (from the Loans page, say) open the right tab, and the page
+  remembers which tab you were on when you reload it.
 - Older links such as `/?type=book` redirect to the matching page.
 
 ### Collections

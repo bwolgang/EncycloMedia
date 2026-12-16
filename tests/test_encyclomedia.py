@@ -4155,3 +4155,28 @@ def test_friends_pages(tmp_path):
     assert "Benny’s collection" in client.get(f"/friends/{friend_id}").get_data(as_text=True)
     client.post(f"/friends/{friend_id}/remove")
     assert client.get(f"/friends/{friend_id}").status_code == 404
+
+
+# --------------------------------------------------------------------------- details page tabs
+def test_details_page_splits_the_work_from_your_stuff(cat):
+    client = create_app(cat.db_path).test_client()
+    item_id = cat.add("music", "Aja", creator="Steely Dan", year=1977, format="Vinyl", tags="favourite",
+                      notes="Dad's copy", extra={"label": "ABC Records", "barcode": "076732060321", "edition_year": "1978",
+                                                 "tracklist": "Black Cow; Aja", "edition": "First pressing",
+                                                 "location": "Shelf A"})
+    page = client.get(f"/item/{item_id}").get_data(as_text=True)
+    about = page.split('id="panel-about"')[1].split('id="panel-yours"')[0]
+    yours = page.split('id="panel-yours"')[1].split('class="related"')[0]
+    assert 'role="tablist"' in page and 'id="tab-yours"' in page
+    for work in ("Black Cow", "076732060321", "ABC Records", "Original release"):
+        assert work in about and work not in yours, work
+    for mine in ("Vinyl", "First pressing", "Edition year", "1978", "Shelf A", "favourite", "Dad&#39;s copy",
+                 'id="circulation"', 'id="collections"'):
+        assert mine in yours and mine not in about, mine
+    assert yours.index("Format") < yours.index("First pressing") < yours.index("Edition year") < yours.index("Shelf A")
+    assert "On loan" not in page.split('id="tab-yours"')[1].split("</button>")[0]
+    cat.lend(item_id, "Conor")
+    page = client.get(f"/item/{item_id}").get_data(as_text=True)
+    assert "On loan" in page.split('id="tab-yours"')[1].split("</button>")[0]
+    bare = client.get(f"/item/{cat.add('book', 'Untitled zine')}").get_data(as_text=True)
+    assert "Nothing more about this book yet." in bare
