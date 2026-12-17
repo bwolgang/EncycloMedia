@@ -24,6 +24,7 @@ Fetching and parsing are separate functions so the parsers can be tested offline
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -73,6 +74,31 @@ class MetadataError(Exception):
     """A lookup could not be completed (network, missing key, bad response)."""
 
 
+class _Interrupted(MetadataError):
+    """A hiccup worth trying again: the connection was dropped or timed out, or the service said
+    it's briefly unavailable (HTTP 502/504)."""
+
+
+# What the operating system's errors mean, in words (the raw ones read like "[WinError 10054] An
+# existing connection was forcibly closed by the remote host").
+def _plain_reason(reason) -> str:
+    if isinstance(reason, (ConnectionResetError, ConnectionAbortedError, http.client.RemoteDisconnected,
+                           http.client.IncompleteRead)):
+        return "the connection was dropped partway through"
+    if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+        return "it took too long to answer"
+    if isinstance(reason, ConnectionRefusedError):
+        return "the connection was refused"
+    text = str(getattr(reason, "strerror", None) or reason)
+    if re.search(r"getaddrinfo|Name or service not known|nodename nor servname|No address associated", text):
+        return "this computer couldn't find it (are you connected to the internet?)"
+    return re.sub(r"^\[(?:WinError|Errno) -?\d+\]\s*", "", text)
+
+
+_TRANSIENT = (ConnectionResetError, ConnectionAbortedError, http.client.RemoteDisconnected,
+              http.client.IncompleteRead, TimeoutError)
+
+
 # --------------------------------------------------------------------------- http
 _ssl_context: ssl.SSLContext | None = None
 
@@ -112,6 +138,8 @@ def _http(url, params=None, headers=None, data=None, method=None, timeout=12, re
             except (TypeError, ValueError):
                 err.retry_after = 0
             raise err from e
+        if e.code in (502, 504):
+            raise _Interrupted(f"{urlparse(url).netloc} is briefly unavailable (HTTP {e.code})") from e
         raise MetadataError(f"{urlparse(url).netloc} returned HTTP {e.code}") from e
     except URLError as e:
         if isinstance(e.reason, ssl.SSLCertVerificationError):
@@ -119,8 +147,12 @@ def _http(url, params=None, headers=None, data=None, method=None, timeout=12, re
                 f"Couldn't confirm that {urlparse(url).netloc} is genuine (its security certificate couldn't be "
                 "checked). If you're on a work or school network that inspects secure connections, try another "
                 "network; otherwise update EncycloMedia.") from e
-        raise MetadataError(f"Could not reach {urlparse(url).netloc}: {e.reason}") from e
-    except (TimeoutError, json.JSONDecodeError) as e:
+        kind = _Interrupted if isinstance(e.reason, _TRANSIENT) or "timed out" in str(e.reason).lower() \
+            else MetadataError
+        raise kind(f"Could not reach {urlparse(url).netloc}: {_plain_reason(e.reason)}") from e
+    except _TRANSIENT as e:   # dropped or too slow while reading the answer
+        raise _Interrupted(f"Could not reach {urlparse(url).netloc}: {_plain_reason(e)}") from e
+    except json.JSONDecodeError as e:
         raise MetadataError(f"Bad response from {urlparse(url).netloc}: {e}") from e
 
 
@@ -334,7 +366,8 @@ _last_mb_call = 0.0
 _mb_cache: dict = {}             # recent answers, so searching again doesn't call MusicBrainz again
 MB_CACHE_SECONDS = 600
 MB_SPACING = 1.1                 # seconds between calls: MusicBrainz allows one per second on average
-MB_RETRY_WAITS = (2, 4)          # after a 503 ("slow down"), wait and try again, twice
+MB_RETRY_WAITS = (2, 5, 10)      # after a 503 ("slow down") or a dropped connection, wait and try again
+MB_PATIENCE = 30                 # ...but give up after about this many seconds in all
 
 
 class _RateLimited(MetadataError):
@@ -342,14 +375,16 @@ class _RateLimited(MetadataError):
 
 
 def _musicbrainz(path, params):
-    """Call MusicBrainz politely: spaced at least MB_SPACING apart across all threads,
-    retried after a 503, and remembered for a few minutes."""
+    """Call MusicBrainz politely: spaced at least MB_SPACING apart across all threads, retried
+    after a 503 or a dropped connection (MusicBrainz is a free service that's sometimes overloaded),
+    and remembered for a few minutes."""
     global _last_mb_call
     key = (path, tuple(sorted(params.items())))
     hit = _mb_cache.get(key)
     if hit and time.monotonic() - hit[0] < MB_CACHE_SECONDS:
         return hit[1]
     with _mb_lock:
+        started = time.monotonic()
         for attempt in range(len(MB_RETRY_WAITS) + 1):
             wait = MB_SPACING - (time.monotonic() - _last_mb_call)
             if wait > 0:
@@ -358,11 +393,21 @@ def _musicbrainz(path, params):
             try:
                 data = _http(f"{MUSICBRAINZ}/{path}", {**params, "fmt": "json"}, retry_on_503=True)
                 break
-            except _RateLimited as e:
-                if attempt == len(MB_RETRY_WAITS):
-                    raise MetadataError("MusicBrainz is busy or asking for a slower pace right now. Wait a few "
-                                        "seconds, then try again.") from e
-                time.sleep(max(MB_RETRY_WAITS[attempt], e.retry_after or 0))
+            except (_RateLimited, _Interrupted) as e:
+                pause = MB_RETRY_WAITS[attempt] if attempt < len(MB_RETRY_WAITS) else None
+                if isinstance(e, _RateLimited) and pause is not None:
+                    pause = max(pause, min(e.retry_after or 0, MB_PATIENCE))
+                if pause is None or time.monotonic() - started + pause > MB_PATIENCE:
+                    if isinstance(e, _RateLimited):
+                        raise MetadataError(
+                            "MusicBrainz is too busy to answer right now (it's a free service, and it asks apps "
+                            "to wait when it's overloaded). EncycloMedia tried a few times. Give it a minute, then "
+                            "click Look up again, or fill in the details yourself.") from e
+                    raise MetadataError(
+                        f"MusicBrainz isn't answering properly right now: {str(e).split(': ', 1)[-1]}. "
+                        "EncycloMedia tried a few times. Give it a minute, then click Look up again; if it keeps "
+                        "happening, check your internet connection.") from e
+                time.sleep(pause)
     _mb_cache[key] = (time.monotonic(), data)
     if len(_mb_cache) > 200:   # keep it small
         for old in sorted(_mb_cache, key=lambda k: _mb_cache[k][0])[:50]:

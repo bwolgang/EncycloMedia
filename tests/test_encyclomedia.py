@@ -1434,7 +1434,8 @@ def test_web_file_under_and_solo_artist_api(tmp_path):
 
     hounds = cat.search("hounds")[0]
     edit_page = client.get(f"/item/{hounds['id']}/edit").get_data(as_text=True)
-    assert 'name="file_under" value="Bush, Kate"' in edit_page and "Solo artist: use surname" in edit_page
+    assert 'name="file_under" value="Bush, Kate"' in edit_page
+    assert all(f'name="artist_kind" value="{k}"' in edit_page for k in ("band", "solo", "custom"))
     # Clearing the box while editing the same artist goes back to automatic.
     client.post(f"/item/{hounds['id']}/edit", data={"media_type": "music", "title": "Hounds of Love",
                                                     "creator": "Kate Bush", "file_under": ""})
@@ -2620,7 +2621,7 @@ def test_musicbrainz_calls_are_spaced_retried_and_explained(monkeypatch, quick_m
     def always_busy(url, params=None, retry_on_503=False, **kw):
         raise metadata._RateLimited("musicbrainz.org returned HTTP 503")
     monkeypatch.setattr(metadata, "_http", always_busy)
-    with pytest.raises(metadata.MetadataError, match="MusicBrainz is busy"):
+    with pytest.raises(metadata.MetadataError, match="MusicBrainz is too busy"):
         metadata._musicbrainz("release-group/", {"query": "y"})
 
     # Calls from several threads at once go out one at a time, spaced apart.
@@ -2636,6 +2637,59 @@ def test_musicbrainz_calls_are_spaced_retried_and_explained(monkeypatch, quick_m
         t.join()
     stamps.sort()
     assert len(stamps) == 4 and all(b - a >= 0.045 for a, b in zip(stamps, stamps[1:]))
+
+
+def test_dropped_musicbrainz_connections_are_retried(monkeypatch, quick_musicbrainz):
+    slept, attempts = [], []
+    monkeypatch.setattr(metadata.time, "sleep", lambda s: slept.append(s))
+    monkeypatch.setattr(metadata, "MB_RETRY_WAITS", (2, 5, 10))
+
+    def dropped_twice(req, timeout=None, **kw):
+        attempts.append(1)
+        if len(attempts) <= 2:   # what Windows reports when the far end hangs up
+            raise metadata.URLError(ConnectionResetError(10054, "An existing connection was forcibly closed "
+                                                                "by the remote host"))
+        return io.BytesIO(b'{"ok": true}')
+    monkeypatch.setattr(metadata, "urlopen", dropped_twice)
+    assert metadata._musicbrainz("release-group/", {"query": "dropped"}) == {"ok": True}
+    assert len(attempts) == 3 and 2 in slept and 5 in slept
+
+    def always_dropped(req, timeout=None, **kw):
+        raise ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host")
+    monkeypatch.setattr(metadata, "urlopen", always_dropped)
+    with pytest.raises(metadata.MetadataError) as err:
+        metadata._musicbrainz("release-group/", {"query": "gone"})
+    message = str(err.value)
+    assert "MusicBrainz isn't answering properly" in message and "dropped partway through" in message
+    assert "WinError" not in message and "10054" not in message
+
+    # A long Retry-After never makes it wait past its patience: it gives up instead.
+    slept.clear()
+    def wait_a_minute(url, params=None, retry_on_503=False, **kw):
+        err = metadata._RateLimited("musicbrainz.org returned HTTP 503")
+        err.retry_after = 60
+        raise err
+    monkeypatch.setattr(metadata, "_http", wait_a_minute)
+    with pytest.raises(metadata.MetadataError, match="too busy"):
+        metadata._musicbrainz("release-group/", {"query": "slow"})
+    assert sum(slept) <= metadata.MB_PATIENCE
+
+
+def test_network_errors_in_plain_words(monkeypatch):
+    def fails(error):
+        def urlopen(req, timeout=None, **kw):
+            raise error
+        return urlopen
+    for error, words, retry in (
+            (metadata.URLError(OSError(11001, "[WinError 11001] getaddrinfo failed")), "connected to the internet", False),
+            (metadata.URLError(TimeoutError("timed out")), "took too long", True),
+            (TimeoutError("The read operation timed out"), "took too long", True),
+            (metadata.URLError(ConnectionRefusedError(10061, "refused")), "refused", False)):
+        monkeypatch.setattr(metadata, "urlopen", fails(error))
+        with pytest.raises(metadata.MetadataError) as err:
+            metadata._http("https://openlibrary.org/search.json")
+        assert words in str(err.value) and "WinError" not in str(err.value)
+        assert isinstance(err.value, metadata._Interrupted) == retry
 
 
 def test_real_503_becomes_rate_limited(monkeypatch):

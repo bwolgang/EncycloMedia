@@ -12,8 +12,22 @@
   label { display: block; font-size: 13px; color: var(--muted); }
   label .hint { font-size: 12px; opacity: .75; }
   .file-under-row { display: flex; gap: 8px; margin-top: 3px; }
-  .file-under-row button { flex: none; white-space: nowrap; font-size: 13px; padding: 5px 10px; }
-  @media (max-width: 780px) { .file-under-row { flex-wrap: wrap; } }
+  .file-under-row[hidden] { display: none; }
+  /* Music: Band | Solo artist | Custom, one always selected. */
+  .artist-kind { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; border: 0; padding: 0; margin: 3px 0 0; }
+  .artist-kind[hidden] { display: none; }
+  .artist-kind .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .artist-kind .seg label { position: relative; margin: 0; }
+  .artist-kind .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .artist-kind .seg span { display: block; padding: 6px 14px; font-size: 13px; font-weight: 600; color: var(--muted);
+    border-left: 1px solid var(--line); cursor: pointer; user-select: none; }
+  .artist-kind .seg label:first-child span { border-left: 0; }
+  .artist-kind .seg input:checked + span { background: var(--accent); color: var(--accent-ink); }
+  .artist-kind .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .artist-kind .seg label:hover input:not(:checked) + span { color: var(--ink); }
+  .filed-as { font-size: 13px; color: var(--muted); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .filed-as b { color: var(--ink); font-weight: 600; }
   fieldset.credits-set { border: 0; padding: 0; margin: 0; min-width: 0; display: grid;
                          grid-template-columns: 1fr 1fr; gap: 10px 14px; }
   fieldset.credits-set[hidden] { display: none; }
@@ -139,13 +153,21 @@
       <label><span id="creatorLabel">{{ CREATOR_LABEL[item.media_type] }}</span> <input name="creator" value="{{ item.creator or '' }}"></label>
       <label><span id="yearLabel">{{ YEAR_LABEL[item.media_type] }}</span> <input name="year" inputmode="numeric" value="{{ item.year or '' }}"></label>
       <div class="full file-under">
-        <label for="fileUnder">File under <span class="hint">how the <span id="fileUnderWho">{{ CREATOR_LABEL[item.media_type]|lower }}</span>
-          is alphabetized; blank = automatic</span></label>
-        <div class="file-under-row">
+        <label for="fileUnder" id="fileUnderLabel">File under <span class="hint">how the <span id="fileUnderWho">{{ CREATOR_LABEL[item.media_type]|lower }}</span>
+          is alphabetized<span id="fileUnderBlank">; blank = automatic</span></span></label>
+        {# Music: is the artist a band (filed as written) or a person (filed by surname)? #}
+        <fieldset class="artist-kind" id="artistKind" aria-describedby="filedAs" hidden>
+          <legend class="sr-only">This artist is</legend>
+          <span class="seg">
+            <label title="Filed as written: The Beatles, Steely Dan"><input type="radio" name="artist_kind" value="band"><span>Band</span></label>
+            <label title="Filed by surname: Kate Bush is filed as Bush, Kate"><input type="radio" name="artist_kind" value="solo"><span>Solo artist</span></label>
+            <label title="Type exactly how to file them"><input type="radio" name="artist_kind" value="custom"><span>Custom</span></label>
+          </span>
+          <span class="filed-as" id="filedAs" aria-live="polite"></span>
+        </fieldset>
+        <div class="file-under-row" id="fileUnderRow">
           <input id="fileUnder" name="file_under" value="{{ file_under }}" autocomplete="off"
                  placeholder="{{ file_under_auto or 'Automatic' }}">
-          <button type="button" id="soloBtn" title="File this artist under their surname, e.g. Bush, Kate">
-            Solo artist: use surname</button>
         </div>
       </div>
       {# Further credits for each type; only the selected type's fieldset is shown and submitted. #}
@@ -331,7 +353,7 @@ function syncType() {
   document.getElementById('yearLabel').textContent = YEAR_LABEL[t];
   document.getElementById('editionInput').placeholder = EDITION_HINT[t];
   document.getElementById('fileUnderWho').textContent = CREATOR_LABEL[t].toLowerCase();
-  document.getElementById('soloBtn').hidden = t !== 'music';   // authors & directors already file by surname
+  if (typeof showArtistKind === 'function') showArtistKind();   // authors & directors already file by surname
   if (typeof refreshFileUnder === 'function') refreshFileUnder(false);
   // Autocomplete only suggests genres already used for this media type.
   const list = document.getElementById('genreList');
@@ -351,20 +373,71 @@ const fileUnder = document.getElementById('fileUnder');
 let fileUnderInfo = null;
 async function refreshFileUnder(nameChanged) {
   const name = form.elements['creator'].value.trim();
-  if (!name) { fileUnder.placeholder = 'Automatic'; fileUnderInfo = null; return; }
+  if (!name) { fileUnder.placeholder = 'Automatic'; fileUnderInfo = null; syncArtistKind(false); return; }
   try {
     const res = await fetch(`{{ url_for('api.api_file_under') }}?type=${currentType()}&name=${encodeURIComponent(name)}`);
     fileUnderInfo = await res.json();
+    fileUnderInfo.name = name;
     fileUnder.placeholder = fileUnderInfo.automatic || 'Automatic';
     // A new name: show how that creator is already filed (or blank for automatic).
     if (nameChanged) fileUnder.value = fileUnderInfo.setting || '';
+    syncArtistKind(nameChanged && !!fileUnderInfo.setting);
   } catch (e) { /* offline or server stopped: the box still works by hand */ }
 }
 form.elements['creator'].addEventListener('change', () => refreshFileUnder(true));
-document.getElementById('soloBtn').addEventListener('click', async () => {
-  await refreshFileUnder(false);
-  if (fileUnderInfo && fileUnderInfo.surname) fileUnder.value = fileUnderInfo.surname;
+
+// ---- Band / Solo artist / Custom (music) --------------------------------------
+// One is always selected, and it says exactly how the artist will be filed, so a wrong choice is
+// easy to see and change. What's sent is still the File under box: the name as written for a band
+// (which files them automatically, clearing any earlier setting), the surname first for a solo artist.
+const kindBox = document.getElementById('artistKind'), filedAs = document.getElementById('filedAs');
+const kindRadios = Array.from(kindBox.querySelectorAll('input[name=artist_kind]'));
+let chosenKind = null;   // what you clicked, kept when you then type or change the artist's name
+const squash = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const theLast = s => String(s || '').replace(/^the\s+(.+)$/i, '$1, The');   // The Beatles -> Beatles, The
+function kindOf(value) {
+  const info = fileUnderInfo, v = squash(value);
+  if (!info || !v || v === squash(info.name) || v === squash(theLast(info.name))) return 'band';
+  return v === squash(info.surname) ? 'solo' : 'custom';
+}
+function applyKind(kind) {
+  kindRadios.forEach(r => { r.checked = r.value === kind; });
+  const info = fileUnderInfo;
+  if (info && kind === 'band') fileUnder.value = info.name;
+  if (info && kind === 'solo') fileUnder.value = info.surname;
+  document.getElementById('fileUnderRow').hidden = kind !== 'custom';
+  if (!info) filedAs.textContent = kind === 'solo' ? 'Filed by surname, e.g. Bush, Kate'
+                                 : kind === 'band' ? 'Filed as written, e.g. The Beatles' : '';
+  else if (kind === 'band') filedAs.innerHTML = 'Filed as written: <b></b>';
+  else if (kind === 'solo') filedAs.innerHTML = info.surname === info.name ? 'Filed as <b></b> (one name, so there’s no surname to move)' : 'Filed by surname: <b></b>';
+  else filedAs.textContent = 'Type how to file them below.';
+  const b = filedAs.querySelector('b');
+  if (b) b.textContent = fileUnder.value;
+}
+function syncArtistKind(fromSaved) {
+  if (currentType() !== 'music') return;
+  // A saved setting for this artist wins; otherwise what you chose; otherwise what the box says.
+  applyKind(fromSaved || !chosenKind ? kindOf(fileUnder.value) : chosenKind);
+}
+function showArtistKind() {
+  const music = currentType() === 'music';
+  // Leaving music: the box goes back to this creator's saved setting (blank = automatic), unless you typed your own.
+  if (!music && !kindBox.hidden && !kindRadios.some(r => r.checked && r.value === 'custom')) {
+    fileUnder.value = (fileUnderInfo && fileUnderInfo.setting) || '';
+  }
+  kindBox.hidden = !music;
+  document.getElementById('fileUnderBlank').hidden = music;
+  document.getElementById('fileUnderRow').hidden = music && !kindRadios.some(r => r.checked && r.value === 'custom');
+}
+kindRadios.forEach(r => r.addEventListener('change', () => {
+  chosenKind = r.value;
+  applyKind(r.value);
+  if (r.value === 'custom') fileUnder.focus();
+}));
+fileUnder.addEventListener('input', () => {
+  if (currentType() === 'music') { const b = filedAs.querySelector('b'); if (b) b.textContent = fileUnder.value; }
 });
+applyKind('band');
 syncType();
 
 {% if not item.id and not item.copy_of %}
@@ -499,6 +572,10 @@ async function lookup() {
   btn.disabled = true;
   list.innerHTML = ''; msg.textContent = `Searching ${LOOKUP_SOURCES[t]}…`;
   lastLookupType = t;
+  // A busy service is retried for up to half a minute: say so, rather than seem stuck.
+  const slow = setTimeout(() => {
+    msg.textContent = `${LOOKUP_SOURCES[t]} is slow to answer right now. Still trying (this can take up to 30 seconds)…`;
+  }, 5000);
   try {
     const res = await fetch(`{{ url_for('api.api_lookup') }}?type=${t}&q=${encodeURIComponent(q.value)}`);
     const data = await res.json();
@@ -530,6 +607,7 @@ async function lookup() {
     if (scannedCode && q.value === scannedCode && data.results.length === 1) choose(data.results[0]);
   } catch (e) { msg.textContent = 'Lookup failed: ' + e; }
   finally {
+    clearTimeout(slow);
     lookupBusy = false; btn.disabled = false;
     if (lastLookupType !== currentType() && q.value.trim()) lookup();   // the type changed meanwhile
   }
@@ -558,7 +636,7 @@ function fill(c) {
     if (c[k] != null && c[k] !== '') form.elements[k].value = c[k];
   }
   if (c.genre) { genres = []; addGenres(c.genre); }
-  if (c.creator) { fileUnder.value = c.creator_sort || ''; refreshFileUnder(false); }
+  if (c.creator) { fileUnder.value = c.creator_sort || ''; chosenKind = null; refreshFileUnder(false); }
   for (const [k, v] of Object.entries(c.extra || {})) {
     const el = form.querySelector(`fieldset[data-type="${c.media_type}"] [name="extra__${k}"]`)
       || (k === 'edition' ? form.elements['extra__edition'] : null);   // a TV box's season, from its name

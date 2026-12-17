@@ -136,8 +136,11 @@ The tabs along the top switch between **All** and a page for each media type:
     "Jr." is set aside.
   - Artists and game studios file as written, because a band's name can't be told from a person's.
   - The **File under** box in the form changes how any creator is filed, and the change applies to all of their
-    items. For music, **Solo artist: use surname** fills it in (Kate Bush → Bush, Kate). MusicBrainz
-    auto-fill sets it for you. Leave it blank for automatic filing.
+    items. Leave it blank for automatic filing.
+  - For music, File under is a switch instead: **Band** (filed as written: The Beatles), **Solo artist** (filed by
+    surname: Kate Bush → Bush, Kate) or **Custom** (type exactly how). One is always selected, and next to it
+    the form shows exactly how the artist will be filed, so if you click the wrong one you can see it and switch
+    back. An artist you've already set up shows their saved choice, and MusicBrainz auto-fill picks one for you.
   - Within one creator, items are listed oldest first.
 - **Artists page** (`/artists`, in the ☰ menu and linked on the Music page): every artist in your music
   collection, grouped by the letter they're filed under, with an album count. For each artist, choose
@@ -573,8 +576,10 @@ Every media type works without any setup:
     original release. Your own pressing's format, barcode and edition year are left for you to fill in.
   - **By barcode**, it finds your exact pressing and fills in everything, including those.
   - MusicBrainz allows about one request per second per computer, and refuses more with "503". EncycloMedia
-    queues its requests one at a time, waits and retries if refused, and remembers recent answers for 10
-    minutes. If MusicBrainz is busy anyway, you'll see a message asking you to try again in a few seconds.
+    queues its requests one at a time and remembers recent answers for 10 minutes. MusicBrainz is a free
+    service that's sometimes overloaded: when it refuses a request or drops the connection, EncycloMedia waits
+    and tries again, for up to about 30 seconds (the lookup box says it's still trying). If it still can't get
+    an answer, it says so in plain words; try again in a minute, or fill in the details yourself.
 - **Movies, TV shows and games from Wikipedia** come with:
   - title, year, genres and a short summary for **Synopsis** (credited "Summary from Wikipedia");
   - the poster or cover art from the Wikipedia article;
