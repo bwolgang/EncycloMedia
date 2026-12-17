@@ -2663,8 +2663,11 @@ def test_dropped_musicbrainz_connections_are_retried(monkeypatch, quick_musicbra
     assert "MusicBrainz isn't answering properly" in message and "dropped partway through" in message
     assert "WinError" not in message and "10054" not in message
 
-    # A long Retry-After never makes it wait past its patience: it gives up instead.
+    # A long Retry-After never makes it wait past its patience: it gives up instead. The clock is frozen,
+    # as Windows' coarse one can appear to be when nothing really waits, so only the counted waits count.
     slept.clear()
+    monkeypatch.setattr(metadata, "_last_mb_call", 0.0)          # (put back afterwards, with the clock)
+    monkeypatch.setattr(metadata.time, "monotonic", lambda: 1000.0)
     def wait_a_minute(url, params=None, retry_on_503=False, **kw):
         err = metadata._RateLimited("musicbrainz.org returned HTTP 503")
         err.retry_after = 60

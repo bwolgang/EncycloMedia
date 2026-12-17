@@ -384,9 +384,9 @@ def _musicbrainz(path, params):
     if hit and time.monotonic() - hit[0] < MB_CACHE_SECONDS:
         return hit[1]
     with _mb_lock:
-        started = time.monotonic()
+        started, waited = time.monotonic(), 0.0
         for attempt in range(len(MB_RETRY_WAITS) + 1):
-            wait = MB_SPACING - (time.monotonic() - _last_mb_call)
+            wait = min(MB_SPACING - (time.monotonic() - _last_mb_call), MB_SPACING)   # never more than the spacing
             if wait > 0:
                 time.sleep(wait)
             _last_mb_call = time.monotonic()
@@ -397,7 +397,10 @@ def _musicbrainz(path, params):
                 pause = MB_RETRY_WAITS[attempt] if attempt < len(MB_RETRY_WAITS) else None
                 if isinstance(e, _RateLimited) and pause is not None:
                     pause = max(pause, min(e.retry_after or 0, MB_PATIENCE))
-                if pause is None or time.monotonic() - started + pause > MB_PATIENCE:
+                # Patience counts the waits themselves (exact on every computer, unlike a clock that ticks
+                # in 15 ms steps on Windows) and the time the attempts took (a slow timeout, say).
+                spent = max(waited, time.monotonic() - started)
+                if pause is None or spent + pause > MB_PATIENCE:
                     if isinstance(e, _RateLimited):
                         raise MetadataError(
                             "MusicBrainz is too busy to answer right now (it's a free service, and it asks apps "
@@ -408,6 +411,7 @@ def _musicbrainz(path, params):
                         "EncycloMedia tried a few times. Give it a minute, then click Look up again; if it keeps "
                         "happening, check your internet connection.") from e
                 time.sleep(pause)
+                waited += pause
     _mb_cache[key] = (time.monotonic(), data)
     if len(_mb_cache) > 200:   # keep it small
         for old in sorted(_mb_cache, key=lambda k: _mb_cache[k][0])[:50]:
