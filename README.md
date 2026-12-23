@@ -533,6 +533,11 @@ Every media type works without any setup:
 | tv | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` or `Title Season 2`, or barcode |
 | game | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)`, or barcode |
 
+- **Genres:** auto-fill adds every genre the source lists, not just the first few. For books that's every
+  subject on the book's Open Library page, plus any the edition adds. Each genre appears once, however a
+  source spells it, and library labels like "Accessible book" are left out. A comma inside a subject
+  ("Archives, Administration") becomes a dash, since commas separate genres here. Remove any you don't want
+  with their ✕ before saving. A few very popular books list dozens of subjects; at most 40 are added.
 - **Scanning barcodes:** **Scan a barcode** in the auto-fill panel opens your camera. Hold the barcode inside
   the box and it's read in about a second (with a beep). The code goes into the item's ISBN, barcode or UPC field
   and is looked up, and if there's exactly one match the form fills itself in.

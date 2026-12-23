@@ -170,6 +170,27 @@ def _candidate(media_type, title, source, extra=None, **fields):
             "extra": {k: v for k, v in (extra or {}).items() if v not in (None, "", [])}}
 
 
+# Labels some sources mix in with real subjects: library and lending tags, bestseller lists.
+_NOT_GENRES = re.compile(
+    r"^(?:nyt:|accessible book$|protected daisy$|in library$|lending library$|overdrive$|large type books$"
+    r"|internet archive wishlist$|open library staff picks$|long now manual for civilization$|reading level-"
+    r"|award:|series:|collectionid:)", re.I)
+MAX_GENRES = 40   # only a safety net: a few very popular books list more subjects than anyone wants
+
+
+def genre_list(names) -> str | None:
+    """Every genre a source gives, as one comma-separated value: tidied, without duplicates (ignoring
+    capitals and punctuation) or library labels. A comma inside one ("Archives, Administration") would
+    split it in two, so it becomes a dash, as does a catalog's "--"."""
+    out: dict[str, str] = {}
+    for name in names or []:
+        text = re.sub(r"\s*(?:,|--|—)\s*", " – ", " ".join(str(name or "").split())).strip(" .;:–-")
+        key = re.sub(r"[\W_]+", " ", text.casefold()).strip()
+        if key and len(text) <= 80 and not _NOT_GENRES.search(text) and key not in out:
+            out[key] = text
+    return ", ".join(list(out.values())[:MAX_GENRES]) or None
+
+
 def looks_like_code(text: str) -> bool:
     """True for an ISBN-10/13 or a UPC/EAN barcode."""
     digits = re.sub(r"[\s-]", "", text or "")
@@ -197,23 +218,43 @@ def clean_description(value) -> str | None:
     return text or None
 
 
+_works: dict[str, dict] = {}   # Open Library works already fetched (several editions share one)
+
+
+def openlibrary_work(work_key) -> dict:
+    """A book in general (its Open Library "work", e.g. "/works/OL893415W"): its description and the
+    subjects its page lists. Empty if it can't be fetched; the rest of a book's details are still worth having."""
+    key = re.sub(r"[^A-Za-z0-9/]", "", str(work_key or "")).lstrip("/")
+    if not re.fullmatch(r"works/OL\d+W", key):
+        return {}
+    if key not in _works:
+        try:
+            _works[key] = _http(f"{OPENLIBRARY}/{key}.json")
+        except MetadataError:
+            return {}
+        if len(_works) > 500:
+            _works.pop(next(iter(_works)))
+    return _works[key]
+
+
 def work_description(work_key) -> str | None:
-    """The description of a book in general (its Open Library "work"), e.g. "/works/OL893415W"."""
-    key = re.sub(r"[^A-Za-z0-9/]", "", str(work_key or ""))
-    if not re.fullmatch(r"/?works/OL\d+W", key):
-        return None
-    try:
-        return clean_description(_http(f"{OPENLIBRARY}/{key.lstrip('/')}.json").get("description"))
-    except MetadataError:
-        return None   # the rest of the book's details are still worth having
+    """The description of a book in general (its Open Library "work")."""
+    return clean_description(openlibrary_work(work_key).get("description"))
 
 
-def parse_openlibrary_book(d: dict, isbn=None, first_published=None, details=None, synopsis=None) -> dict:
+def work_subjects(work_key) -> list[str]:
+    """The subjects a work's Open Library page lists."""
+    return [s for s in openlibrary_work(work_key).get("subjects") or [] if isinstance(s, str)]
+
+
+def parse_openlibrary_book(d: dict, isbn=None, first_published=None, details=None, synopsis=None,
+                           work_subjects=None) -> dict:
     """An ISBN identifies one edition, so its publish_date is the edition's year.
     `first_published` is the work's original year, looked up separately. `details`
-    is the edition record (jscmd=details), which names the edition and its format."""
+    is the edition record (jscmd=details), which names the edition and its format.
+    Genres are all the subjects of the work (what its Open Library page lists) and of the edition."""
     details = details or {}
-    subjects = [s["name"] if isinstance(s, dict) else s for s in d.get("subjects", [])]
+    subjects = [*(work_subjects or []), *(s["name"] if isinstance(s, dict) else s for s in d.get("subjects", []))]
     publishers = [p["name"] if isinstance(p, dict) else p for p in d.get("publishers", [])]
     edition_year = _year(d.get("publish_date"))
     cover = d.get("cover") or {}
@@ -221,7 +262,7 @@ def parse_openlibrary_book(d: dict, isbn=None, first_published=None, details=Non
         "book", d.get("title"), "Open Library",
         creator=", ".join(a["name"] for a in d.get("authors", [])) or None,
         year=first_published or edition_year,
-        genre=", ".join(subjects[:3]) or None,
+        genre=genre_list(subjects),
         format=(details.get("physical_format") or "").strip() or None,
         extra={"subtitle": _subtitle(d.get("subtitle") or details.get("subtitle")),
                "isbn": isbn, "edition": (details.get("edition_name") or "").strip() or None,
@@ -248,7 +289,7 @@ def parse_openlibrary_search(data: dict) -> list[dict]:
             "book", doc.get("title"), "Open Library",
             creator=", ".join(doc.get("author_name", [])) or None,
             year=doc.get("first_publish_year"),
-            genre=", ".join(doc.get("subject", [])[:3]) or None,
+            genre=genre_list(doc.get("subject")),
             extra={"subtitle": _subtitle(doc.get("subtitle")), "isbn": isbn,
                    "publisher": (doc.get("publisher") or [None])[0],
                    "pages": doc.get("number_of_pages_median"),
@@ -310,21 +351,21 @@ def books_by_isbns(isbns, batch_size=20, pause=0.3) -> dict[str, dict]:
         except MetadataError:
             details = {}
         years = _first_published_many(chunk)
-        works: dict[str, str | None] = {}   # several editions of one book share its description
+        fetched = False
         for isbn in chunk:
             key = f"ISBN:{isbn}"
             if key in data:
                 edition = (details.get(key) or {}).get("details") or {}
-                synopsis = clean_description(edition.get("description"))
                 work = ((edition.get("works") or [{}])[0] or {}).get("key")
-                if not synopsis and work:
-                    if work not in works:
-                        if works and pause:
-                            time.sleep(pause / 2)
-                        works[work] = work_description(work)
-                    synopsis = works[work]
+                # The work holds the subjects its page lists, and a description when the edition has none.
+                if work and fetched and pause and str(work).lstrip("/") not in _works:
+                    time.sleep(pause / 2)
+                info = openlibrary_work(work) if work else {}
+                fetched = fetched or bool(work)
+                synopsis = clean_description(edition.get("description")) or clean_description(info.get("description"))
                 found[isbn] = parse_openlibrary_book(
-                    data[key], isbn, first_published=years.get(isbn), details=edition, synopsis=synopsis)
+                    data[key], isbn, first_published=years.get(isbn), details=edition, synopsis=synopsis,
+                    work_subjects=[s for s in info.get("subjects") or [] if isinstance(s, str)])
     return found
 
 
@@ -457,7 +498,7 @@ def parse_musicbrainz_release(r: dict) -> dict:
         "music", r.get("title"), "MusicBrainz",
         creator=artist, creator_sort=artist_sort,
         year=_year((r.get("release-group") or {}).get("first-release-date")),
-        genre=", ".join(g["name"] for g in (r.get("genres") or [])[:3]) or None,
+        genre=genre_list(g["name"] for g in sorted(r.get("genres") or [], key=lambda g: -int(g.get("count") or 0))),
         format=media[0].get("format") if media else None,
         extra={"performers": performers,
                "barcode": r.get("barcode"),
@@ -561,7 +602,7 @@ def music_details(release_group_id: str) -> dict:
         cand["extra"]["label"] = (labels[0].get("label") or {}).get("name") if labels else None
         cand["extra"]["musicbrainz_id"] = original.get("id")
     genres = sorted(group.get("genres") or [], key=lambda g: -int(g.get("count") or 0))
-    cand["genre"] = ", ".join(g["name"] for g in genres[:3]) or None
+    cand["genre"] = genre_list(g["name"] for g in genres)
     cand["extra"] = {k: v for k, v in cand["extra"].items() if v not in (None, "", [])}
     cand.pop("details", None)
     return cand
@@ -596,7 +637,7 @@ def parse_tmdb_movie(d: dict) -> dict:
         "movie", d.get("title"), "TMDB",
         creator=", ".join(directors) or None,
         year=_year(d.get("release_date")),
-        genre=", ".join(g["name"] for g in d.get("genres", [])) or None,
+        genre=genre_list(g["name"] for g in d.get("genres", [])),
 
         extra={"synopsis": d.get("overview") or None,
                "composer": ", ".join(dict.fromkeys(composers)) or None,
@@ -644,7 +685,7 @@ def parse_tmdb_tv(d: dict) -> dict:
         "tv", d.get("name"), "TMDB",
         creator=", ".join(c["name"] for c in d.get("created_by") or [] if c.get("name")) or None,
         year=start,
-        genre=", ".join(g["name"] for g in d.get("genres", [])) or None,
+        genre=genre_list(g["name"] for g in d.get("genres", [])),
         extra={"synopsis": d.get("overview") or None,
                "composer": _tmdb_composers(credits),
                "network": ", ".join(n["name"] for n in d.get("networks") or [] if n.get("name")) or None,
@@ -694,7 +735,7 @@ def parse_igdb_game(g: dict) -> dict:
         "game", g.get("name"), "IGDB",
         creator=", ".join(devs) or None,
         year=datetime.fromtimestamp(ts, timezone.utc).year if ts else None,
-        genre=", ".join(x["name"] for x in g.get("genres", [])) or None,
+        genre=genre_list(x["name"] for x in g.get("genres", [])),
 
         extra={"synopsis": g.get("summary") or None,
                "platform": ", ".join(p["name"] for p in g.get("platforms", [])) or None,
@@ -831,7 +872,7 @@ def parse_wikidata_movie(e: dict, labels: dict, summary: dict | None = None) -> 
         "movie", _title(e, summary), "Wikipedia",
         creator=", ".join(names("P57")) or None,
         year=_first_year(e),
-        genre=", ".join(dict.fromkeys(_genre_name(g, "movie") for g in names("P136", 3))) or None,
+        genre=genre_list(_genre_name(g, "movie") for g in names("P136")),
         extra={"synopsis": _summary_text(summary),
                "composer": ", ".join(names("P86")) or None,
                "runtime": runtime,
@@ -849,7 +890,7 @@ def parse_wikidata_game(e: dict, labels: dict, summary: dict | None = None) -> d
         "game", _title(e, summary), "Wikipedia",
         creator=", ".join(names("P178")) or None,
         year=_first_year(e),
-        genre=", ".join(dict.fromkeys(_genre_name(g, "game") for g in names("P136", 3))) or None,
+        genre=genre_list(_genre_name(g, "game") for g in names("P136")),
         extra={"synopsis": _summary_text(summary),
                "designer": ", ".join(names("P287")) or None,
                "publisher": ", ".join(names("P123")) or None,
@@ -874,7 +915,7 @@ def parse_wikidata_tv(e: dict, labels: dict, summary: dict | None = None) -> dic
         "tv", _title(e, summary), "Wikipedia",
         creator=", ".join(names("P170")) or None,
         year=start,
-        genre=", ".join(dict.fromkeys(_genre_name(g, "tv") for g in names("P136", 3))) or None,
+        genre=genre_list(_genre_name(g, "tv") for g in names("P136")),
         extra={"synopsis": _summary_text(summary),
                "composer": ", ".join(names("P86")) or None,
                "network": ", ".join(names("P449", 2)) or None,
@@ -1044,7 +1085,7 @@ def parse_discogs_release(d: dict, original_year=None) -> dict:
         next((i.get("uri") for i in d.get("images") or []), None)
     main = formats[0].get("name")
     discs = sum(int(f.get("qty") or 0) for f in formats if f.get("name") == main) or None
-    genre = ", ".join(dict.fromkeys([*(d.get("styles") or [])[:2], *(d.get("genres") or [])[:1]])) or None
+    genre = genre_list([*(d.get("styles") or []), *(d.get("genres") or [])])
     return _candidate(
         "music", d.get("title"), "Discogs", creator=creator, year=original_year or d.get("year") or None,
         genre=genre, format=_DISCOGS_FORMAT.get(main, main),
@@ -1241,7 +1282,8 @@ def details(media_type: str, ident: str) -> dict:
     """More details for a search result that was listed briefly: an album's track list and label,
     or a book's synopsis. A book's answer holds only what's new; the form adds it to the result."""
     if media_type == "book":
-        return _candidate("book", None, "Open Library", extra={"synopsis": work_description(ident)})
+        return _candidate("book", None, "Open Library", genre=genre_list(work_subjects(ident)),
+                          extra={"synopsis": work_description(ident)})
     if media_type == "music":
         if str(ident).startswith("discogs:"):
             return discogs_details(ident.split(":", 1)[1])

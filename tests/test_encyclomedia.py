@@ -2584,7 +2584,7 @@ def test_music_details_come_from_the_original_release(monkeypatch, quick_musicbr
     assert aja["title"] == "Aja" and aja["year"] == 1977 and aja["creator"] == "Steely Dan"
     assert aja["extra"]["tracklist"] == "Black Cow; Aja; Deacon Blues; Peg; Home at Last"   # the 1977 LP
     assert aja["extra"]["label"] == "ABC Records" and aja["extra"]["musicbrainz_id"] == "lp-1977"
-    assert aja["genre"] == "jazz rock, pop rock, soft rock"
+    assert aja["genre"] == "jazz rock, pop rock, soft rock, yacht rock"
     # Pressing details belong to your own copy, so they're left blank.
     assert not ({"barcode", "edition_year", "discs"} & set(aja["extra"])) and aja["format"] is None
     assert "details" not in aja
@@ -3223,7 +3223,7 @@ def test_discogs_pressings_and_details(discogs):
     assert full["extra"]["tracklist"] == "Black Cow; Aja"                      # headings left out
     assert full["extra"]["edition"] == "Reissue, Remastered, 180 Gram, Gatefold"
     assert full["extra"]["cover_url"].endswith("front.jpg") and full["extra"]["barcode"] == "602577428288"
-    assert full["genre"] == "Jazz-Rock, Soft Rock, Jazz" and full["creator"] == "Steely Dan"
+    assert full["genre"] == "Jazz-Rock, Soft Rock, Jazz, Rock" and full["creator"] == "Steely Dan"
     assert metadata._dg_name("Nirvana (2)") == "Nirvana" and metadata._dg_name("Prince*") == "Prince"
 
 
@@ -4237,3 +4237,49 @@ def test_details_page_splits_the_work_from_your_stuff(cat):
     assert "On loan" in page.split('id="tab-yours"')[1].split("</button>")[0]
     bare = client.get(f"/item/{cat.add('book', 'Untitled zine')}").get_data(as_text=True)
     assert "Nothing more about this book yet." in bare
+
+
+# --------------------------------------------------------------------------- every genre from auto-fill
+def test_genre_lists_keep_every_genre_tidied():
+    assert metadata.genre_list(["Archives", "Administration", "Archives -- Administration", "Archives, Administration",
+                                "archives", "Records management.", "Accessible book", "Protected DAISY",
+                                "nyt:paperback-nonfiction=2020-01-01", "In library", "Archival materials",
+                                "Library science", "Information resources management"]) == (
+        "Archives, Administration, Archives – Administration, Records management, Archival materials, "
+        "Library science, Information resources management")
+    assert metadata.genre_list([]) is None and metadata.genre_list(["Accessible book"]) is None
+    assert metadata.genre_list(f"Subject {n}" for n in range(100)).count(",") == metadata.MAX_GENRES - 1
+
+
+def test_books_get_all_their_work_subjects(monkeypatch):
+    # The edition lists three subjects; its work (what the Open Library page shows) lists more.
+    edition = {"title": "Developing and Maintaining Practical Archives", "authors": [{"name": "Gregory S. Hunter"}],
+               "publish_date": "2020", "subjects": [{"name": "Archives"}, {"name": "Administration"},
+                                                    {"name": "Archives -- Administration"}]}
+    work = {"key": "/works/OL1W", "subjects": ["Archives", "Administration", "Archives, Administration",
+                                               "Archives -- United States -- Administration", "Records management",
+                                               "Archival resources", "Accessible book", "Manuscripts -- Collection and preservation"],
+            "description": "A how-to-do-it manual."}
+    calls = []
+
+    def fake_http(url, params=None, **kw):
+        calls.append(url)
+        if url.endswith("/api/books"):
+            key = "ISBN:9780838912775"
+            if params["jscmd"] == "data":
+                return {key: edition}
+            return {key: {"details": {"works": [{"key": "/works/OL1W"}]}}}
+        if url.endswith("/works/OL1W.json"):
+            return work
+        return {"docs": []}
+    monkeypatch.setattr(metadata, "_http", fake_http)
+    metadata._works.clear()
+    book = metadata.books_by_isbn("9780838912775")[0]
+    assert book["genre"] == ("Archives, Administration, Archives – Administration, Archives – United States – "
+                             "Administration, Records management, Archival resources, Manuscripts – Collection and "
+                             "preservation")   # every subject, each once, without the library label
+    assert book["extra"]["synopsis"] == "A how-to-do-it manual."
+    metadata.books_by_isbn("9780838912775")
+    assert calls.count("https://openlibrary.org/works/OL1W.json") == 1      # the work is fetched once
+    # A book picked from a title search gets the work's subjects too.
+    assert metadata.details("book", "/works/OL1W")["genre"] == book["genre"]
