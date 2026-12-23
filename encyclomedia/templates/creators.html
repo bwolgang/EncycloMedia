@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% set active_tab = 'music' %}
-{% block title %}Artists · EncycloMedia{% endblock %}
+{% set active_tab = media_type %}
+{% block title %}{{ tab_name }} · Creators · EncycloMedia{% endblock %}
 {% block head %}
 <style>
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
@@ -12,7 +12,15 @@
              padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 8px; }
   .toolbar input { flex: 1 1 180px; min-width: 0; width: auto; }
   .toolbar .unsaved { font-size: 13px; color: var(--accent); }
-  .letter { font-family: Georgia, serif; font-size: 22px; margin: 20px 0 6px; color: var(--music); }
+  .letter { font-family: Georgia, serif; font-size: 22px; margin: 20px 0 6px; color: var(--{{ media_type }}); }
+  .creator-tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin: 0 0 16px; }
+  .creator-tabs a { padding: 9px 14px; font-size: 14px; font-weight: 600; color: var(--muted); text-decoration: none;
+                    border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; gap: 6px; align-items: center; }
+  .creator-tabs a:hover { color: var(--ink); }
+  .creator-tabs a[aria-current=page] { color: var(--ink); border-bottom-color: var(--accent); }
+  .creator-tabs .n { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--line); color: var(--ink); }
+  @media (max-width: 640px) { .creator-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+                              .creator-tabs a { padding: 8px 10px; white-space: nowrap; } }
   .rows { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center;
          padding: 10px 14px; border-bottom: 1px solid var(--line); }
@@ -49,35 +57,53 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Artists</h1>
+    <h1>Creators</h1>
     <div class="stats muted">
-      {{ artists|length }} artist{{ '' if artists|length == 1 else 's' }}
-      · {{ solo_count }} filed by surname
+      {{ creators|length }} {{ who if creators|length == 1 else tab_name|lower }}
+      · {{ surname_count }} filed by surname
     </div>
   </div>
-  <a class="btn" href="{{ browse_url({'type': 'music', 'sort': 'creator'}) }}">Music by artist</a>
+  <a class="btn" href="{{ browse_url({'type': media_type, 'sort': 'creator'}) }}">{{ TYPE_TITLE[media_type] }} by {{ CREATOR_LABEL[media_type]|lower }}</a>
 </div>
+<nav class="creator-tabs" aria-label="Creators of each media type">
+  {% for t in MEDIA_TYPES %}
+  <a href="{{ url_for('browse.creators_page', kind=TYPE_SLUG[t]) }}" {{ 'aria-current=page' if t == media_type }}>
+    {{ tabs[t] }}<span class="n">{{ totals[t] }}</span></a>
+  {% endfor %}
+</nav>
+<script>
+  // On a phone the tabs scroll sideways: bring the current one into view.
+  (() => { const nav = document.currentScript.previousElementSibling, a = nav.querySelector('[aria-current]');
+           if (a) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2; })();
+</script>
 <p class="intro muted">
-  Choose how each artist is alphabetized. <b>Band</b> files the name as written, ignoring a leading “The”
-  (The Beatles → B). <b>Solo artist</b> files by surname (Kate Bush → Bush, Kate). <b>Custom</b> lets you
-  type exactly where it goes. A setting applies to all of that artist's albums.
+  Choose how each of your {{ tab_name|lower }} is alphabetized.
+  {% if media_type == 'music' %}
+  <b>Band</b> files the name as written, ignoring a leading “The” (The Beatles → B). <b>Solo artist</b> files by
+  surname (Kate Bush → Bush, Kate).
+  {% else %}
+  <b>As written</b> files the name as it is, ignoring a leading “The”: right for a group, a company or a pen name
+  (Monty Python → M). <b>By surname</b> files a person by their last name (Frank Herbert → Herbert, Frank).
+  {% endif %}
+  <b>Custom</b> lets you type exactly where it goes. A setting applies to all of that name's items, on every tab
+  where it appears.
 </p>
 
-{% if not artists %}
+{% if not creators %}
   <div class="empty">
-    <p>No artists yet. Add some music and they'll appear here.</p>
-    <a class="btn primary" href="{{ url_for('items.add', type='music') }}">Add an album</a>
+    <p>No {{ tab_name|lower }} yet. Add some {{ TYPE_PLURAL[media_type] }} and they'll appear here.</p>
+    <a class="btn primary" href="{{ url_for('items.add', type=media_type) }}">Add {{ 'an' if ITEM_NOUN[media_type][0] in 'aeiou' else 'a' }} {{ ITEM_NOUN[media_type] }}</a>
   </div>
 {% else %}
-<form method="post" id="artistsForm">
-  <input type="hidden" name="count" value="{{ artists|length }}">
+<form method="post" id="creatorsForm">
+  <input type="hidden" name="count" value="{{ creators|length }}">
   <div class="toolbar">
-    <input type="search" id="filter" placeholder="Find an artist…" aria-label="Find an artist">
+    <input type="search" id="filter" placeholder="Find {{ 'an' if who[0] in 'aeiou' else 'a' }} {{ who }}…" aria-label="Find {{ 'an' if who[0] in 'aeiou' else 'a' }} {{ who }}">
     <span class="unsaved" id="unsaved" hidden>Unsaved changes</span>
     <button class="primary" type="submit">Save</button>
   </div>
 
-  {% for letter, group in artists|groupby('letter') %}
+  {% for letter, group in creators|groupby('letter') %}
   <section class="group" data-letter="{{ letter }}">
     <h2 class="letter">{{ letter }}</h2>
     <div class="rows">
@@ -85,18 +111,20 @@
       {% set i = a.i %}
       <div class="row" data-name="{{ a.name|lower }}">
         <input type="hidden" name="name_{{ i }}" value="{{ a.name }}">
+        <input type="hidden" name="was_kind_{{ i }}" value="{{ a.kind }}">
+        <input type="hidden" name="was_custom_{{ i }}" value="{{ a.setting if a.kind == 'custom' else '' }}">
         <div class="who">
-          <b><a href="{{ browse_url({'type': 'music', 'q': a.name}) }}">{{ a.name }}</a></b>
-          <div class="meta">{{ a.count }} album{{ '' if a.count == 1 else 's' }}</div>
+          <b><a href="{{ browse_url({'type': media_type, 'q': a.name}) }}">{{ a.name }}</a></b>
+          <div class="meta">{{ a.count }} {{ ITEM_NOUN[media_type] if a.count == 1 else TYPE_PLURAL[media_type] if media_type != 'music' else 'albums' }}</div>
           <div class="filed">Filed under <strong class="filed-as">{{ a.file_under }}</strong></div>
         </div>
         <div class="choice">
           <div class="seg" role="radiogroup" aria-label="How to file {{ a.name }}">
             <label><input type="radio" name="kind_{{ i }}" value="band" {{ 'checked' if a.kind == 'band' }}
-                          data-filed="{{ a.name }}">Band</label>
+                          data-filed="{{ a.name }}">{{ choices[0] }}</label>
             <label title="{{ 'A one-word name has no surname' if a.one_word else 'File under ' ~ a.surname }}">
               <input type="radio" name="kind_{{ i }}" value="solo" {{ 'checked' if a.kind == 'solo' }}
-                     {{ 'disabled' if a.one_word }} data-filed="{{ a.surname }}">Solo artist</label>
+                     {{ 'disabled' if a.one_word and a.kind != 'solo' }} data-filed="{{ a.surname }}">{{ choices[1] }}</label>
             <label><input type="radio" name="kind_{{ i }}" value="custom" {{ 'checked' if a.kind == 'custom' }}>Custom</label>
           </div>
           <input class="custom" name="custom_{{ i }}" value="{{ a.setting if a.kind == 'custom' else '' }}"
@@ -108,17 +136,17 @@
     </div>
   </section>
   {% endfor %}
-  <p class="nomatch muted" id="nomatch">No artists match.</p>
+  <p class="nomatch muted" id="nomatch">No {{ tab_name|lower }} match.</p>
 
   <div class="actions">
     <button class="primary" type="submit">Save</button>
-    <span class="muted" style="font-size:13px">Changes are saved for all artists at once.</span>
+    <span class="muted" style="font-size:13px">Changes are saved for all {{ tab_name|lower }} at once.</span>
   </div>
 </form>
 
 <script>
 (() => {
-  const form = document.getElementById('artistsForm');
+  const form = document.getElementById('creatorsForm');
   const unsaved = document.getElementById('unsaved');
   let dirty = false;
 

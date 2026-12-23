@@ -1950,8 +1950,9 @@ class Catalog:
         self.conn.commit()
 
     def creators(self, media_type) -> builtins.list[dict]:
-        """Every creator of a media type, in filing order, for the Artists page:
-        {name, count, setting, file_under, surname, kind ('band', 'solo' or 'custom'), letter}."""
+        """Every creator of a media type, in filing order, for the Creators page:
+        {name, count, setting, file_under, surname, kind, letter}. kind is how they're filed: 'band'
+        (as written: The Beatles), 'solo' (by surname: Bush, Kate) or 'custom' (anything else)."""
         groups: dict[str, dict] = {}
         for name, n in self.conn.execute(
                 "SELECT creator, COUNT(*) FROM items WHERE media_type = ? AND trim(coalesce(creator, '')) != '' "
@@ -1966,10 +1967,13 @@ class Catalog:
             setting = overrides.get(key)
             surname = surname_first(name)
             filed = setting or self.automatic_file_under(name, media_type)
+            as_written = lambda s: sort_name(re.sub(r",\s*the$", "", s, flags=re.I))   # "Beatles, The" = "The Beatles"
             if not setting:
                 kind = "solo" if media_type in PERSON_TYPES else "band"
             elif sort_name(setting) == sort_name(surname):
                 kind = "solo"
+            elif as_written(setting) == sort_name(name):
+                kind = "band"
             else:
                 kind = "custom"
             first = sort_name(filed)[:1].upper()

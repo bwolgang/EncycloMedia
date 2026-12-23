@@ -1,10 +1,10 @@
-"""Browsing: the All page, each media type's page, and the Artists page."""
+"""Browsing: the All page, each media type's page, and the Creators page."""
 from __future__ import annotations
 
 from flask import Blueprint, flash, jsonify, make_response, redirect, render_template, request, url_for
 
 from .. import autofill
-from ..catalog import MEDIA_TYPES, Catalog, genre_key, surname_first
+from ..catalog import MEDIA_TYPES, Catalog, genre_key, name_key, surname_first
 from .common import SLUG_TYPE, TYPE_SLUG, browse_url, catalog, sort_options
 
 bp = Blueprint("browse", __name__)
@@ -175,29 +175,69 @@ def fold_parts(cat, items):
     return out
 
 
-@bp.route("/artists", methods=["GET", "POST"])
+# The Creators page: one tab per media type, named for who makes that kind of thing.
+CREATOR_TABS = {"book": "Authors", "music": "Artists", "movie": "Filmmakers", "tv": "Directors", "game": "Designers"}
+# The two automatic ways to file a name, as each tab calls them.
+FILING_CHOICES = {"music": ("Band", "Solo artist")}
+DEFAULT_CHOICES = ("As written", "By surname")
+
+
+@bp.get("/artists")
 def artists_page():
-    """Every music artist in one list, to choose how each is filed: as written
-    (bands), by surname (solo artists), or a custom File-under name."""
+    """The old Artists page is the Creators page's Artists tab now."""
+    return redirect(url_for("browse.creators_page", kind="music"), code=301)
+
+
+@bp.get("/creators")
+def creators_index():
+    """The tab you used last on this device, or the first with anyone in it."""
+    cat = catalog()
+    remembered = SLUG_TYPE.get(request.cookies.get("creators_tab", ""))
+    counts = cat.counts()
+    media_type = remembered or next((t for t in MEDIA_TYPES if counts.get(t)), "book")
+    return redirect(url_for("browse.creators_page", kind=TYPE_SLUG[media_type]))
+
+
+@bp.route("/creators/<any(books, music, movies, tv, games):kind>", methods=["GET", "POST"])
+def creators_page(kind):
+    """Every creator of one media type, to choose how each is filed: as written (bands, studios,
+    pen names), by surname (people), or a custom File-under name."""
+    media_type = SLUG_TYPE[kind]
     cat = catalog()
     if request.method == "POST":
         changed = 0
         for i in range(request.form.get("count", 0, type=int)):
             name = request.form.get(f"name_{i}", "")
-            kind = request.form.get(f"kind_{i}", "band")
-            value = {"band": "", "solo": surname_first(name),
-                     "custom": request.form.get(f"custom_{i}", "").strip()}.get(kind, "")
-            before = cat.file_under(name, "music")
-            cat.set_file_under(name, value, "music")
-            changed += cat.file_under(name, "music") != before
-        flash(f"Saved. {changed} artist{'s' if changed != 1 else ''} re-filed." if changed
+            choice = request.form.get(f"kind_{i}", "")
+            custom = request.form.get(f"custom_{i}", "").strip()
+            # Only rows you changed are saved: a name's setting applies on every tab where it appears, so
+            # re-saving untouched rows could undo a choice made for the same name on another tab.
+            if (choice, custom if choice == "custom" else "") == (request.form.get(f"was_kind_{i}", ""),
+                                                                 request.form.get(f"was_custom_{i}", "")):
+                continue
+            value = {"band": " ".join(name.split()), "solo": surname_first(name), "custom": custom}.get(choice)
+            if value is None or (choice == "custom" and not custom):
+                continue
+            before = cat.file_under(name, media_type)
+            cat.set_file_under(name, value, media_type)
+            changed += cat.file_under(name, media_type) != before
+        who = CREATOR_TABS[media_type].lower()
+        flash(f"Saved. {changed} {who if changed != 1 else who[:-1]} re-filed." if changed
               else "Saved. Nothing changed.", "ok")
-        return redirect(url_for("browse.artists_page"))
-    artists = cat.creators("music")
-    for n, a in enumerate(artists):
-        a["i"] = n  # form field number for this artist
-    return render_template("artists.html", artists=artists,
-                           solo_count=sum(a["kind"] == "solo" and not a["one_word"] for a in artists))
+        return redirect(url_for("browse.creators_page", kind=kind))
+    creators = cat.creators(media_type)
+    for n, c in enumerate(creators):
+        c["i"] = n   # form field number for this creator
+    totals = {t: len({name_key(r[0]) for r in cat.conn.execute(
+        "SELECT creator FROM items WHERE media_type = ? AND trim(coalesce(creator, '')) != ''", (t,))})
+        for t in MEDIA_TYPES}
+    response = make_response(render_template(
+        "creators.html", media_type=media_type, creators=creators, tabs=CREATOR_TABS, totals=totals,
+        tab_name=CREATOR_TABS[media_type], who=CREATOR_TABS[media_type][:-1].lower(),
+        choices=FILING_CHOICES.get(media_type, DEFAULT_CHOICES),
+        surname_count=sum(c["kind"] == "solo" and not c["one_word"] for c in creators)))
+    response.set_cookie("creators_tab", kind, max_age=REMEMBER, samesite="Lax")
+    return response
 
 
 @bp.get("/api/bulk-lists")

@@ -1,6 +1,6 @@
 """The web pages, one Flask Blueprint per area of the app. web.create_app registers them all.
 
-    browse       the All page, each media type's page, the Artists page
+    browse       the All page, each media type's page, the Creators page
     items        add / view / edit / delete an item, cover images
     sets         the parts of box sets and deluxe editions
     loans        lending and the Loans page

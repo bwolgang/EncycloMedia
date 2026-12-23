@@ -188,7 +188,7 @@
         Fill in from ISBNs ({{ books_needing_details }})</button>
     </form>
     {% endif %}
-    {% if t == 'music' %}<a class="btn" href="{{ url_for('browse.artists_page') }}">Artists</a>{% endif %}
+    <a class="btn" href="{{ url_for('browse.creators_page', kind=TYPE_SLUG[t]) }}">{{ {'book': 'Authors', 'music': 'Artists', 'movie': 'Filmmakers', 'tv': 'Directors', 'game': 'Designers'}[t] }}</a>
     <a class="btn primary" href="{{ url_for('items.add', type=t) }}">Add {{ 'an album' if t == 'music' else 'a ' ~ ITEM_NOUN[t] }}</a>
   </div>
   {% endif %}

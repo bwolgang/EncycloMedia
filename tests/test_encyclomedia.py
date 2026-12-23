@@ -1466,7 +1466,7 @@ def test_cli_file_under(tmp_path, capsys):
     assert Catalog(db).file_under_setting("Kate Bush") is None
 
 
-# --------------------------------------------------------------------------- Artists page
+# --------------------------------------------------------------------------- Creators page
 @pytest.fixture
 def band_cat(tmp_path):
     c = Catalog(tmp_path / "artists.db")
@@ -1491,13 +1491,13 @@ def test_creators_listing(band_cat):
         "The Beatles", "Kate Bush", "Fleetwood Mac", "Madonna", "Miles Davis", "Mac Miller"]  # Mac Miller is custom-filed
 
 
-def test_artists_page_marks_several_at_once(band_cat):
+def test_creators_page_artists_tab_marks_several_at_once(band_cat):
     app = create_app(band_cat.db_path)
     app.testing = True
     client = app.test_client()
-    page = client.get("/artists").get_data(as_text=True)
+    page = client.get("/creators/music").get_data(as_text=True)
     flat = " ".join(page.split())
-    assert "<h1>Artists</h1>" in page and "6 artists · 0 filed by surname" in flat
+    assert "<h1>Creators</h1>" in page and "6 artists · 0 filed by surname" in flat
     assert re.search(r'class="tab active" href="/music"', page)              # lives under Music
     names = dict((m[1], int(m[0])) for m in re.findall(r'name="name_(\d+)" value="([^"]+)"', page))
     assert set(names) == {"The Beatles", "Kate Bush", "Fleetwood Mac", "Madonna", "Mac Miller", "Miles Davis"}
@@ -1511,9 +1511,9 @@ def test_artists_page_marks_several_at_once(band_cat):
     form[f"kind_{names['Miles Davis']}"] = "solo"
     form[f"kind_{names['Mac Miller']}"] = "custom"
     form[f"custom_{names['Mac Miller']}"] = "Miller, Mac"
-    resp = client.post("/artists", data=form)
-    assert resp.headers["Location"] == "/artists"
-    page = client.get("/artists").get_data(as_text=True)
+    resp = client.post("/creators/music", data=form)
+    assert resp.headers["Location"] == "/creators/music"
+    page = client.get("/creators/music").get_data(as_text=True)
     assert "Saved. 3 artists re-filed." in page
     assert "6 artists · 3 filed by surname" in " ".join(page.split())       # "Miller, Mac" is his surname form
     assert band_cat.file_under_setting("Kate Bush") == "Bush, Kate"
@@ -1526,7 +1526,7 @@ def test_artists_page_marks_several_at_once(band_cat):
 
     # Switching an artist back to Band removes the setting.
     form[f"kind_{names['Kate Bush']}"] = "band"
-    client.post("/artists", data=form)
+    client.post("/creators/music", data=form)
     assert band_cat.file_under_setting("Kate Bush") is None
 
 
@@ -1534,11 +1534,13 @@ def test_artists_links(band_cat, tmp_path):
     app = create_app(band_cat.db_path)
     app.testing = True
     client = app.test_client()
-    assert 'href="/artists">Artists</a>' in client.get("/music").get_data(as_text=True)
-    assert re.search(r'<nav class="menu-panel".*href="/artists"[^>]*>.*Artists</a>', client.get("/books").get_data(as_text=True), re.S)  # menu link
+    assert 'href="/creators/music">Artists</a>' in client.get("/music").get_data(as_text=True)
+    assert 'href="/creators/books">Authors</a>' in client.get("/books").get_data(as_text=True)
+    assert re.search(r'<nav class="menu-panel".*href="/creators"[^>]*>.*Creators</a>', client.get("/books").get_data(as_text=True), re.S)  # menu link
+    assert client.get("/artists").headers["Location"] == "/creators/music"     # the old address still works
     empty = create_app(tmp_path / "none.db")
     empty.testing = True
-    assert "No artists yet." in empty.test_client().get("/artists").get_data(as_text=True)
+    assert "No artists yet." in empty.test_client().get("/creators/music").get_data(as_text=True)
 
 
 # --------------------------------------------------------------------------- punctuation and accents
@@ -2476,7 +2478,7 @@ def test_header_has_add_button_and_menu(tmp_path):
     header = page[page.index("<header>"):page.index("</header>")]
     assert re.search(r'<a class="add-btn" href="/add\?type=movie"', header)        # adds a movie from Movies
     menu = header[header.index('<nav class="menu-panel"'):]
-    order = [menu.index(f'href="{u}"') for u in ("/genres", "/artists", "/loans", "/collections",
+    order = [menu.index(f'href="{u}"') for u in ("/genres", "/creators", "/loans", "/collections",
                                                    "/export.csv?type=movie", "/settings")]
     assert order == sorted(order) and "Export CSV (Movies)" in menu
     assert "Quit EncycloMedia" not in menu                                       # only in the packaged app
@@ -2493,7 +2495,7 @@ def test_header_layout_is_the_same_on_every_page(tmp_path):
     app = create_app(db)
     app.testing = True
     client = app.test_client()
-    for url in ("/", "/books", f"/item/{item}", f"/item/{item}/edit", "/add", "/artists", "/genres", "/settings"):
+    for url in ("/", "/books", f"/item/{item}", f"/item/{item}/edit", "/add", "/creators/books", "/genres", "/settings"):
         page = client.get(url).get_data(as_text=True)
         header = page[page.index("<header>"):page.index("</header>")]
         assert '<div class="header-actions">' in header, url
@@ -4450,3 +4452,50 @@ def test_board_games_from_2_15_0_are_credited_to_their_designers(tmp_path):
     assert "designer" not in item["extra"] and item["extra"]["bgdb"] == "7-wonders"
     assert upgraded.get(typed)["creator"] == "Leder Games"     # typed in by hand: left as it was
     assert upgraded.get(video)["creator"] == "Supergiant Games"
+
+
+def test_creators_page_has_a_tab_for_every_media_type(band_cat):
+    band_cat.add("book", "Flying Circus", creator="Monty Python")
+    band_cat.add("movie", "Arrival", creator="Denis Villeneuve")
+    band_cat.add("tv", "Breaking Bad", creator="Vince Gilligan")
+    band_cat.add("game", "7 Wonders", creator="Antoine Bauza", extra={"platform": "Board game"})
+    client = create_app(band_cat.db_path).test_client()
+    page = " ".join(client.get("/creators/books").get_data(as_text=True).split())
+    for tab, n in (("Authors", 2), ("Artists", 6), ("Filmmakers", 1), ("Directors", 1), ("Designers", 1)):
+        assert f'{tab}<span class="n">{n}</span>' in page, tab
+    assert 'aria-current=page> Authors' in page and "As written" in page and "By surname" in page
+    assert "Band" not in page.split('class="intro')[1].split("</p>")[0]          # music's words are for music
+    names = dict((m[1], int(m[0])) for m in re.findall(r'name="name_(\d+)" value="([^"]+)"',
+                                                       client.get("/creators/books").get_data(as_text=True)))
+    rows = {c["name"]: c for c in band_cat.creators("book")}
+    assert rows["Frank Herbert"]["kind"] == "solo" and rows["Monty Python"]["kind"] == "solo"   # authors: by surname
+    # Monty Python is a group: file it as written. Frank Herbert is left alone.
+    form = {"count": "2"}
+    for name, i in names.items():
+        form.update({f"name_{i}": name, f"kind_{i}": "solo", f"was_kind_{i}": "solo", f"was_custom_{i}": ""})
+    form[f"kind_{names['Monty Python']}"] = "band"
+    assert "Saved. 1 author re-filed." in client.post("/creators/books", data=form, follow_redirects=True).get_data(as_text=True)
+    assert band_cat.file_under("Monty Python", "book") == "Monty Python"
+    assert band_cat.file_under("Frank Herbert", "book") == "Herbert, Frank"
+    assert band_cat.creators("book")[0]["name"] == "Frank Herbert"              # H before M now
+    assert {c["name"]: c["kind"] for c in band_cat.creators("book")}["Monty Python"] == "band"
+    for kind in ("movies", "tv", "games"):
+        assert client.get(f"/creators/{kind}").status_code == 200
+    assert client.get("/creators").headers["Location"] == "/creators/games"        # the tab you used last
+
+
+def test_saving_one_tab_leaves_untouched_names_alone(band_cat):
+    """A name's setting applies on every tab, so rows you didn't change aren't saved again."""
+    band_cat.add("book", "Lyrics", creator="Kate Bush")
+    band_cat.set_file_under("Kate Bush", "Kate (singer)", "music")             # chosen elsewhere
+    client = create_app(band_cat.db_path).test_client()
+    page = client.get("/creators/books").get_data(as_text=True)
+    form = {"count": "0"}
+    rows = re.findall(r'name="name_(\d+)" value="([^"]+)">\s*<input type="hidden" name="was_kind_\d+" value="(\w+)">'
+                      r'\s*<input type="hidden" name="was_custom_\d+" value="([^"]*)"', page)
+    for i, name, kind, custom in rows:
+        form.update({f"name_{i}": name, f"kind_{i}": kind, f"custom_{i}": custom,
+                     f"was_kind_{i}": kind, f"was_custom_{i}": custom})
+    form["count"] = str(len(rows))
+    assert "Saved. Nothing changed." in client.post("/creators/books", data=form, follow_redirects=True).get_data(as_text=True)
+    assert band_cat.file_under_setting("Kate Bush") == "Kate (singer)"

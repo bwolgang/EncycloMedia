@@ -142,11 +142,19 @@ The tabs along the top switch between **All** and a page for each media type:
     the form shows exactly how the artist will be filed, so if you click the wrong one you can see it and switch
     back. An artist you've already set up shows their saved choice, and MusicBrainz auto-fill picks one for you.
   - Within one creator, items are listed oldest first.
-- **Artists page** (`/artists`, in the ☰ menu and linked on the Music page): every artist in your music
-  collection, grouped by the letter they're filed under, with an album count. For each artist, choose
-  **Band** (as written), **Solo artist** (by surname) or **Custom**, then click **Save** once. Use the
-  **Find an artist** box to filter a long list. Unsaved changes are highlighted, and the page warns you before
-  you leave without saving.
+- **Creators page** (in the ☰ menu, and each type page has a button for its tab): everyone who made something
+  in your collection, with a tab for each media type: **Authors** (books), **Artists** (music),
+  **Filmmakers** (movies), **Directors** (TV) and **Designers** (games). Each tab groups names by the letter
+  they're filed under, with an item count. For each name, choose how it's filed, then click **Save** once:
+  - Artists: **Band** (as written), **Solo artist** (by surname) or **Custom**.
+  - The other tabs: **As written** (for a group, a company or a pen name: Monty Python → M), **By surname**
+    (Frank Herbert → Herbert, Frank) or **Custom**. Authors, filmmakers and directors are filed by surname
+    unless you change it; designers (and game studios) are filed as written.
+  - A setting belongs to the name, so it applies on every tab where that name appears. Saving a tab only saves
+    the rows you changed there.
+  - Use the **Find** box to filter a long list. Unsaved changes are highlighted, and the page warns you before
+    you leave without saving. The page opens on the tab you used last; the old `/artists` address opens the
+    Artists tab.
 - **Export CSV** on a type page exports just that type (`/export.csv?type=music`).
 - An item's details page highlights its tab, and its breadcrumb and genre chips lead back to its type page.
 - A details page has two tabs below the title. **About** is the work itself: synopsis, credits, facts like the
