@@ -227,7 +227,11 @@
     <h1>{{ item.title }}</h1>
     {% if item.extra.subtitle %}<p class="subtitle">{{ item.extra.subtitle }}</p>{% endif %}
     {% if item.creator %}
-      <p class="credit">{{ credit_phrase(item) }} <a href="{{ url_for('browse.index', q=item.creator) }}" title="Everything by {{ item.creator }}">{{ item.creator }}</a></p>
+      {% set names = split_creators(item.creator, item.media_type) %}
+      <p class="credit">{{ credit_phrase(item) }}
+        {%- for name in names %}{{ ' and ' if loop.last and not loop.first else ', ' if not loop.first }}
+        <a href="{{ url_for('browse.index', q=name) }}" title="Everything by {{ name }}">{{ name }}</a>
+        {%- endfor %}</p>
     {% endif %}
 
     {% if item.genres %}

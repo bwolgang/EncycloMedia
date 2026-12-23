@@ -281,6 +281,50 @@ _SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "phd", "md"}
 _PARTICLES = {"van", "von", "de", "der", "den", "du", "da", "di", "del", "della", "la", "le", "ten", "ter"}
 
 
+# A comma piece that finishes the name before it rather than starting a new one: "Martin Luther King, Jr.",
+# "Valve, Inc.".
+_NAME_ENDINGS = re.compile(r"(?:jr|sr|ii|iii|iv|phd|md|inc|ltd|llc|co|corp|gmbh|s\.?a|plc)\.?", re.I)
+
+
+def split_creators(value, media_type=None) -> builtins.list[str]:
+    """The separate people (or studios) in a creator field, in order:
+    'Kemp Powers, Justin K. Thompson, Joaquim Dos Santos' -> three names.
+    - Semicolons and new lines always separate names.
+    - Commas do too, except for music, where they're part of band names (Earth, Wind & Fire;
+      Tyler, The Creator). Put a semicolon between two artists to list them separately.
+    - For authors, filmmakers and directors, "and" and "&" separate as well: 'Phil Lord and Christopher Miller'.
+    - 'Herbert, Frank' (one word before the only comma) is one name written surname first, and endings
+      like Jr. or Inc. stay with the name before them."""
+    text = str(value or "")
+    if media_type == "music":
+        pieces = [" ".join(p.split()) for p in re.split(r"[;\n]", text)]
+        return [p for p in pieces if p]
+    names: builtins.list[str] = []
+    for chunk in re.split(r"[;\n]", text):
+        parts = [" ".join(p.split()) for p in chunk.split(",")]
+        parts = [p for p in parts if p]
+        if len(parts) == 2 and " " not in parts[0] and not _NAME_ENDINGS.fullmatch(parts[1]):
+            parts = [f"{parts[0]}, {parts[1]}"]              # Herbert, Frank
+        merged: builtins.list[str] = []
+        for p in parts:
+            if merged and _NAME_ENDINGS.fullmatch(p):
+                merged[-1] += f", {p}"
+            else:
+                merged.append(p)
+        for name in merged:
+            if media_type in PERSON_TYPES:
+                names += [n for n in re.split(r"\s+(?:&|and)\s+", name) if n]
+            else:
+                names.append(name)
+    return list({name_key(n): n for n in reversed(names)}.values())[::-1]   # each name once, first spelling
+
+
+def lead_creator(value, media_type=None) -> str:
+    """The first creator: the one an item is alphabetized by."""
+    names = split_creators(value, media_type)
+    return names[0] if names else ""
+
+
 def surname_first(name) -> str:
     """'Kate Bush' -> 'Bush, Kate'; 'Martin Luther King Jr.' -> 'King, Martin Luther, Jr.';
     'Ludwig van Beethoven' -> 'Beethoven, Ludwig van'; 'Ursula K. Le Guin' -> 'Le Guin, Ursula K.'.
@@ -1674,7 +1718,8 @@ class Catalog:
             "decades": decades, "no_year": len(items) - len(years),
             "formats": ranked(tally(it.get("format") for it in items), 8),
             "genres": ranked(tally(g for it in items for g in it["genres"]), other=False),
-            "creators": ranked(tally(it.get("creator") for it in items), other=False),
+            "creators": ranked(tally(n for it in items for n in split_creators(it.get("creator"), it["media_type"])),
+                               other=False),
             "locations": ranked(tally(it["extra"].get("location") for it in items)),
             "on_loan": len(current), "overdue": sum(1 for l in current.values() if l["overdue"]),
             "loans_ever": len(loans),
@@ -1952,14 +1997,16 @@ class Catalog:
     def creators(self, media_type) -> builtins.list[dict]:
         """Every creator of a media type, in filing order, for the Creators page:
         {name, count, setting, file_under, surname, kind, letter}. kind is how they're filed: 'band'
-        (as written: The Beatles), 'solo' (by surname: Bush, Kate) or 'custom' (anything else)."""
+        (as written: The Beatles), 'solo' (by surname: Bush, Kate) or 'custom' (anything else).
+        Each person in a shared credit is listed on their own, counting every item they're in."""
         groups: dict[str, dict] = {}
-        for name, n in self.conn.execute(
+        for value, n in self.conn.execute(
                 "SELECT creator, COUNT(*) FROM items WHERE media_type = ? AND trim(coalesce(creator, '')) != '' "
                 "GROUP BY creator", (media_type,)):
-            g = groups.setdefault(name_key(name), {"count": 0, "spellings": {}})
-            g["count"] += n
-            g["spellings"][" ".join(name.split())] = g["spellings"].get(" ".join(name.split()), 0) + n
+            for name in split_creators(value, media_type):
+                g = groups.setdefault(name_key(name), {"count": 0, "spellings": {}})
+                g["count"] += n
+                g["spellings"][name] = g["spellings"].get(name, 0) + n
         overrides = self._sort_overrides()
         out = []
         for key, g in groups.items():
@@ -1984,7 +2031,7 @@ class Catalog:
         return out
 
     def file_under_key(self, item, overrides=None) -> str:
-        name = item.get("creator")
+        name = lead_creator(item.get("creator"), item["media_type"])   # filed by the first name
         overrides = self._sort_overrides() if overrides is None else overrides
         filed = overrides.get(name_key(name)) or self.automatic_file_under(name, item["media_type"])
         return sort_name(filed)
@@ -2123,9 +2170,10 @@ class Catalog:
         if item is None:
             return []
         my_genres = {genre_key(g): g for g in item["genres"]}
-        my_creator = (item.get("creator") or "").strip().casefold()
+        creators = lambda it: {name_key(n): n for n in split_creators(it.get("creator"), it["media_type"])}
+        my_creators = creators(item)
         people = lambda it: {n.casefold(): n for f in PEOPLE_FIELDS for n in split_names(it["extra"].get(f))}
-        my_people = {**people(item), **{n.casefold(): n for n in split_names(item.get("creator"))}}
+        my_people = {**people(item), **{k: n for k, n in my_creators.items()}}
         my_words = self._title_words(item["title"])
         tag_set = lambda text: {genre_key(t): t.strip() for t in (text or "").split(",") if genre_key(t)}
         my_tags = tag_set(item.get("tags"))
@@ -2146,12 +2194,13 @@ class Catalog:
             if other["id"] == item_id:
                 continue
             score, reasons = 0.0, []
-            if my_creator and (other.get("creator") or "").strip().casefold() == my_creator:
+            shared_creators = [n for k, n in my_creators.items() if k in creators(other)]
+            if shared_creators:
                 score += 3
-                reasons.append(f"Also by {item['creator']}")
+                reasons.append("Also by " + ", ".join(shared_creators[:2]))
             else:
                 # Shared composer, illustrator, performer, designer... (e.g. Hans Zimmer scores)
-                theirs = {**people(other), **{n.casefold(): n for n in split_names(other.get("creator"))}}
+                theirs = {**people(other), **creators(other)}
                 shared_people = [my_people[k] for k in my_people if k in theirs]
                 if shared_people:
                     score += 2.5

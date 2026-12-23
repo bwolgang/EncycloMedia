@@ -39,6 +39,7 @@ from .catalog import (
     EXTRA_FIELDS,
     MEDIA_TYPES,
     Catalog,
+    lead_creator,
 )
 
 
@@ -319,7 +320,7 @@ def main(argv=None):
             item_id = cat.add(args.media_type, title, extra=extra, **fields)
             creator = fields.get("creator")
             if creator and args.file_under is not None:
-                cat.set_file_under(creator, args.file_under, args.media_type)
+                cat.set_file_under(lead_creator(creator, args.media_type), args.file_under, args.media_type)
             elif creator and args.lookup and best.get("creator_sort"):
                 cat.set_file_under(creator, best["creator_sort"], args.media_type)
             print(f"Added item #{item_id}")
@@ -385,7 +386,7 @@ def main(argv=None):
             if args.file_under is not None:
                 item = cat.get(args.id)
                 if item.get("creator"):
-                    cat.set_file_under(item["creator"], args.file_under, item["media_type"])
+                    cat.set_file_under(lead_creator(item["creator"], item["media_type"]), args.file_under, item["media_type"])
             print("Saved.")
 
         elif args.cmd == "genres":

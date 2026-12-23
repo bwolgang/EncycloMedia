@@ -157,7 +157,7 @@
       <label><span id="creatorLabel">{{ CREATOR_LABEL[item.media_type] }}</span> <input name="creator" value="{{ item.creator or '' }}"></label>
       <label><span id="yearLabel">{{ YEAR_LABEL[item.media_type] }}</span> <input name="year" inputmode="numeric" value="{{ item.year or '' }}"></label>
       <div class="full file-under">
-        <label for="fileUnder" id="fileUnderLabel">File under <span class="hint">how the <span id="fileUnderWho">{{ CREATOR_LABEL[item.media_type]|lower }}</span>
+        <label for="fileUnder" id="fileUnderLabel">File under <span class="hint">how the <span id="fileUnderFirst" {{ 'hidden' if not several_creators }}>first </span><span id="fileUnderWho">{{ CREATOR_LABEL[item.media_type]|lower }}</span>
           is alphabetized<span id="fileUnderBlank">; blank = automatic</span></span></label>
         {# Music: is the artist a band (filed as written) or a person (filed by surname)? #}
         <fieldset class="artist-kind" id="artistKind" aria-describedby="filedAs" hidden>
@@ -419,7 +419,8 @@ async function refreshFileUnder(nameChanged) {
   try {
     const res = await fetch(`{{ url_for('api.api_file_under') }}?type=${currentType()}&name=${encodeURIComponent(name)}`);
     fileUnderInfo = await res.json();
-    fileUnderInfo.name = name;
+    fileUnderInfo.name = fileUnderInfo.first || name;   // several names: the first is the one filed
+    document.getElementById('fileUnderFirst').hidden = !fileUnderInfo.several;
     fileUnder.placeholder = fileUnderInfo.automatic || 'Automatic';
     // A new name: show how that creator is already filed (or blank for automatic).
     if (nameChanged) fileUnder.value = fileUnderInfo.setting || '';

@@ -24,6 +24,7 @@ from .catalog import (
     YEAR_LABEL,
     Catalog,
     genre_key,
+    split_creators,
 )
 from .views import BLUEPRINTS
 from .views.common import (
@@ -54,7 +55,7 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     app.extensions["embedder"] = embedder
     app.jinja_env.globals.update(
         copy_label=copy_label, placeholder=placeholder, part_type_guess=part_type_guess, TITLE_FIELDS=TITLE_FIELDS,
-        CREDIT_PHRASE=CREDIT_PHRASE, credit_phrase=credit_phrase, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url,
+        CREDIT_PHRASE=CREDIT_PHRASE, credit_phrase=credit_phrase, split_creators=split_creators, LIST_FIELDS=LIST_FIELDS, split_list=split_list, browse_url=browse_url,
         nice_date=nice_date, item_summary=item_summary, genre_toggle_url=genre_toggle_url, genre_key=genre_key,
         TYPE_SLUG=TYPE_SLUG, TYPE_TITLE=TYPE_TITLE, ITEM_NOUN=ITEM_NOUN, TYPE_NAME=TYPE_NAME, TYPE_PLURAL=TYPE_PLURAL,
         MEDIA_TYPES=MEDIA_TYPES,

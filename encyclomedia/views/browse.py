@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, flash, jsonify, make_response, redirect, render_template, request, url_for
 
 from .. import autofill
-from ..catalog import MEDIA_TYPES, Catalog, genre_key, name_key, surname_first
+from ..catalog import MEDIA_TYPES, Catalog, genre_key, surname_first
 from .common import SLUG_TYPE, TYPE_SLUG, browse_url, catalog, sort_options
 
 bp = Blueprint("browse", __name__)
@@ -228,9 +228,7 @@ def creators_page(kind):
     creators = cat.creators(media_type)
     for n, c in enumerate(creators):
         c["i"] = n   # form field number for this creator
-    totals = {t: len({name_key(r[0]) for r in cat.conn.execute(
-        "SELECT creator FROM items WHERE media_type = ? AND trim(coalesce(creator, '')) != ''", (t,))})
-        for t in MEDIA_TYPES}
+    totals = {t: len(creators) if t == media_type else len(cat.creators(t)) for t in MEDIA_TYPES}
     response = make_response(render_template(
         "creators.html", media_type=media_type, creators=creators, tabs=CREATOR_TABS, totals=totals,
         tab_name=CREATOR_TABS[media_type], who=CREATOR_TABS[media_type][:-1].lower(),

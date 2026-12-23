@@ -142,6 +142,16 @@ The tabs along the top switch between **All** and a page for each media type:
     the form shows exactly how the artist will be filed, so if you click the wrong one you can see it and switch
     back. An artist you've already set up shows their saved choice, and MusicBrainz auto-fill picks one for you.
   - Within one creator, items are listed oldest first.
+- **Several creators:** put more than one author, director or designer in the creator field and each is
+  treated as a separate person: on the Creators page, in Stats, in "Also by" suggestions, and as a link each
+  on the details page ("Directed by Kemp Powers, Justin K. Thompson and Joaquim Dos Santos").
+  - Separate names with commas or semicolons. For books, movies and TV, "and" and "&" separate names too
+    ("Phil Lord and Christopher Miller").
+  - Music is the exception: commas are part of band names (Earth, Wind & Fire), so separate two artists with a
+    semicolon ("Kendrick Lamar; SZA"). "&" also stays put for music and games (Simon & Garfunkel).
+  - "Herbert, Frank" (one word, a comma, then the rest) is one name written surname first, and endings like
+    "Jr." or "Inc." stay with their name.
+  - An item is alphabetized by its first creator, and the form's File under box is about that first name.
 - **Creators page** (in the ☰ menu, and each type page has a button for its tab): everyone who made something
   in your collection, with a tab for each media type: **Authors** (books), **Artists** (music),
   **Filmmakers** (movies), **Directors** (TV) and **Designers** (games). Each tab groups names by the letter
@@ -150,6 +160,8 @@ The tabs along the top switch between **All** and a page for each media type:
   - The other tabs: **As written** (for a group, a company or a pen name: Monty Python → M), **By surname**
     (Frank Herbert → Herbert, Frank) or **Custom**. Authors, filmmakers and directors are filed by surname
     unless you change it; designers (and game studios) are filed as written.
+  - Each person in a shared credit gets their own entry: a movie directed by "Phil Lord and Christopher Miller"
+    lists Phil Lord and Christopher Miller separately, each counting it.
   - A setting belongs to the name, so it applies on every tab where that name appears. Saving a tab only saves
     the rows you changed there.
   - Use the **Find** box to filter a long list. Unsaved changes are highlighted, and the page warns you before

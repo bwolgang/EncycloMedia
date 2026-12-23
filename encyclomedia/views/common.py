@@ -24,7 +24,9 @@ from ..catalog import (
     YEAR_LABEL,
     Catalog,
     genre_key,
+    lead_creator,
     name_key,
+    split_creators,
     split_names,
 )
 
@@ -82,7 +84,7 @@ def credit_rows(item: dict) -> list[tuple[str, list[str], bool]]:
     t = item["media_type"]
     rows = []
     if item.get("creator"):
-        rows.append(("Designer" if is_board_game(item) else CREATOR_LABEL[t], split_names(item["creator"]), True))
+        rows.append(("Designer" if is_board_game(item) else CREATOR_LABEL[t], split_creators(item["creator"], t), True))
     for field in CREDIT_FIELDS.get(t, ()):
         names = split_names(item["extra"].get(field))
         if names:
@@ -286,7 +288,10 @@ def save_file_under(cat, media_type, creator, previous_creator=None):
     """Store the form's File-under name for this creator (shared by all their items).
     A blank box clears the setting only when editing the same creator, so adding
     another album by an artist never undoes how they're already filed."""
-    if "file_under" not in request.form or not (creator or "").strip():
+    # With several creators, the item is alphabetized by the first, so the box is about them.
+    creator, previous_creator = lead_creator(creator, media_type), (
+        None if previous_creator is None else lead_creator(previous_creator, media_type))
+    if "file_under" not in request.form or not creator:
         return
     value = request.form.get("file_under", "").strip()
     same_creator = previous_creator is not None and name_key(previous_creator) == name_key(creator)
@@ -295,8 +300,10 @@ def save_file_under(cat, media_type, creator, previous_creator=None):
 
 
 def file_under_context(cat, item):
-    creator, media_type = item.get("creator") or "", item.get("media_type") or "book"
-    return {"file_under": cat.file_under_setting(creator) or "" if creator else "",
+    media_type = item.get("media_type") or "book"
+    creator = lead_creator(item.get("creator"), media_type)
+    return {"several_creators": len(split_creators(item.get("creator"), media_type)) > 1,
+            "file_under": cat.file_under_setting(creator) or "" if creator else "",
             "file_under_auto": cat.automatic_file_under(creator, media_type) if creator else ""}
 
 

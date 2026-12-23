@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from encyclomedia import metadata
-from encyclomedia.catalog import SCHEMA_VERSION, Catalog
+from encyclomedia.catalog import SCHEMA_VERSION, Catalog, split_creators
 from encyclomedia.web import create_app
 
 
@@ -1415,7 +1415,10 @@ def test_web_file_under_and_solo_artist_api(tmp_path):
     app.testing = True
     client = app.test_client()
     info = client.get("/api/file-under?type=music&name=Kate+Bush").get_json()
-    assert info == {"setting": None, "automatic": "Kate Bush", "surname": "Bush, Kate"}
+    assert info == {"setting": None, "automatic": "Kate Bush", "surname": "Bush, Kate", "first": "Kate Bush",
+                    "several": False}
+    both = client.get("/api/file-under?type=movie&name=Phil+Lord+and+Christopher+Miller").get_json()
+    assert both["several"] and both["first"] == "Phil Lord" and both["automatic"] == "Lord, Phil"
     assert client.get("/api/file-under?type=book&name=Frank+Herbert").get_json()["automatic"] == "Herbert, Frank"
 
     client.post("/add", data={"media_type": "music", "title": "Hounds of Love", "creator": "Kate Bush",
@@ -4499,3 +4502,60 @@ def test_saving_one_tab_leaves_untouched_names_alone(band_cat):
     form["count"] = str(len(rows))
     assert "Saved. Nothing changed." in client.post("/creators/books", data=form, follow_redirects=True).get_data(as_text=True)
     assert band_cat.file_under_setting("Kate Bush") == "Kate (singer)"
+
+
+# --------------------------------------------------------------------------- several creators
+@pytest.mark.parametrize("value, media_type, names", [
+    ("Kemp Powers, Justin K. Thompson, Joaquim Dos Santos", "movie",
+     ["Kemp Powers", "Justin K. Thompson", "Joaquim Dos Santos"]),
+    ("Phil Lord and Christopher Miller", "movie", ["Phil Lord", "Christopher Miller"]),
+    ("J.R.R. Tolkien, Christopher Tolkien", "book", ["J.R.R. Tolkien", "Christopher Tolkien"]),
+    ("Neil Gaiman & Terry Pratchett", "book", ["Neil Gaiman", "Terry Pratchett"]),
+    ("Herbert, Frank", "book", ["Herbert, Frank"]),                          # one name, surname first
+    ("Martin Luther King, Jr.", "book", ["Martin Luther King, Jr."]),
+    ("Frank Herbert; Brian Herbert", "book", ["Frank Herbert", "Brian Herbert"]),
+    ("Frank Herbert, frank  herbert", "book", ["Frank Herbert"]),            # each name once
+    ("Earth, Wind & Fire", "music", ["Earth, Wind & Fire"]),                # commas belong to band names
+    ("Simon & Garfunkel", "music", ["Simon & Garfunkel"]),
+    ("Kendrick Lamar; SZA", "music", ["Kendrick Lamar", "SZA"]),
+    ("Antoine Bauza, Bruno Cathala", "game", ["Antoine Bauza", "Bruno Cathala"]),
+    ("Mojang & Microsoft", "game", ["Mojang & Microsoft"]),                  # studios keep "&"
+    ("Valve, Inc.", "game", ["Valve, Inc."]),
+    ("", "book", []),
+])
+def test_split_creators(value, media_type, names):
+    assert split_creators(value, media_type) == names
+
+
+def test_each_creator_has_their_own_entry(tmp_path):
+    c = Catalog(tmp_path / "several.db")
+    c.add("movie", "Spider-Man: Across the Spider-Verse", creator="Kemp Powers, Justin K. Thompson, Joaquim Dos Santos")
+    c.add("movie", "Project Hail Mary", creator="Phil Lord and Christopher Miller")
+    c.add("movie", "The Lego Movie", creator="Phil Lord, Christopher Miller")
+    c.add("book", "The Silmarillion", creator="J.R.R. Tolkien, Christopher Tolkien")
+    c.add("book", "The Hobbit", creator="J.R.R. Tolkien")
+    movies = {x["name"]: x for x in c.creators("movie")}
+    assert set(movies) == {"Kemp Powers", "Justin K. Thompson", "Joaquim Dos Santos", "Phil Lord", "Christopher Miller"}
+    assert movies["Phil Lord"]["count"] == 2 and movies["Christopher Miller"]["file_under"] == "Miller, Christopher"
+    assert 'Filmmakers<span class="n">5</span>' in create_app(tmp_path / "several.db").test_client().get(
+        "/creators/movies").get_data(as_text=True)                          # the tab counts people
+    books = {x["name"]: x["count"] for x in c.creators("book")}
+    assert books == {"J.R.R. Tolkien": 2, "Christopher Tolkien": 1}
+    # An item is alphabetized by its first creator.
+    assert [i["title"] for i in c.list("movie", sort="creator")] == [
+        "The Lego Movie", "Project Hail Mary", "Spider-Man: Across the Spider-Verse"]   # Lord, Lord, Powers
+    c.set_file_under("Kemp Powers", "Aaa", "movie")
+    assert c.list("movie", sort="creator")[0]["title"].startswith("Spider-Man")
+    # Stats count each person, and related items find a shared author.
+    stats = dict(c.stats()["creators"])
+    assert stats["J.R.R. Tolkien"] == 2 and stats["Christopher Tolkien"] == 1
+    hobbit = next(i for i in c.list("book") if i["title"] == "The Hobbit")
+    assert any("Also by J.R.R. Tolkien" in s["reason"] for s in c.similar(hobbit["id"]))
+
+    client = create_app(tmp_path / "several.db").test_client()
+    spider = next(i for i in c.list("movie") if i["title"].startswith("Spider-Man"))
+    page = " ".join(client.get(f"/item/{spider['id']}").get_data(as_text=True).split())
+    for name in ("Kemp Powers", "Justin K. Thompson", "Joaquim Dos Santos"):
+        assert f">{name}</a>" in page                                         # a link each on the details page
+    form = client.get(f"/item/{spider['id']}/edit").get_data(as_text=True)
+    assert 'id="fileUnderFirst" >first' in form or 'id="fileUnderFirst" >first' in " ".join(form.split())

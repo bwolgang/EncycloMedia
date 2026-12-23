@@ -6,7 +6,7 @@ import re
 from flask import Blueprint, jsonify, request, url_for
 
 from .. import metadata
-from ..catalog import MEDIA_TYPES, surname_first
+from ..catalog import MEDIA_TYPES, split_creators, surname_first
 from .common import catalog, item_summary
 
 bp = Blueprint("api", __name__)
@@ -62,7 +62,9 @@ def api_file_under():
     surname-first form used by the form's "Solo artist" button."""
     cat, name = catalog(), request.args.get("name", "")
     media_type = request.args.get("type") if request.args.get("type") in MEDIA_TYPES else "book"
-    return jsonify(setting=cat.file_under_setting(name) if name.strip() else None,
+    names = split_creators(name, media_type)
+    name = names[0] if names else ""        # with several creators, the first is the one filed
+    return jsonify(first=name, several=len(names) > 1, setting=cat.file_under_setting(name) if name.strip() else None,
                    automatic=cat.automatic_file_under(name, media_type) if name.strip() else "",
                    surname=surname_first(name))
 
