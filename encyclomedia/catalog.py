@@ -33,7 +33,7 @@ from . import covers, genre_tree, sharing
 from .duplicates import DuplicateIndex, item_code, text_key
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 MEDIA_TYPES = ("book", "music", "movie", "tv", "game")
 
@@ -119,7 +119,8 @@ CREATE TABLE IF NOT EXISTS items (
     extra      TEXT NOT NULL DEFAULT '{}',   -- JSON of type-specific fields
     extra_text TEXT,                        -- searchable flattening of `extra`
     added_at   TEXT DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT
+    updated_at TEXT,
+    wishlist   INTEGER NOT NULL DEFAULT 0    -- 1: on your wishlist (wanted, not owned yet)
 );
 CREATE TABLE IF NOT EXISTS embeddings (
     item_id   INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
@@ -410,9 +411,12 @@ class Catalog:
         self.conn.executescript(SCHEMA)
         self.conn.executescript(sharing.SCHEMA)   # friends' shared collections
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(items)")}
-        for col, ddl in (("extra", "TEXT NOT NULL DEFAULT '{}'"), ("extra_text", "TEXT"), ("updated_at", "TEXT")):
+        for col, ddl in (("extra", "TEXT NOT NULL DEFAULT '{}'"), ("extra_text", "TEXT"), ("updated_at", "TEXT"),
+                         ("wishlist", "INTEGER NOT NULL DEFAULT 0")):
             if col not in cols:  # database created by the original single-file script
                 self.conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
+        if "wishlist" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(friend_items)")}:
+            self.conn.execute("ALTER TABLE friend_items ADD COLUMN wishlist INTEGER NOT NULL DEFAULT 0")
         if "tags" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(collections)")}:
             self.conn.execute("ALTER TABLE collections ADD COLUMN tags TEXT")  # collections made before tags
         if 0 < version < 7:
@@ -450,6 +454,7 @@ class Catalog:
             self._move_wikipedia_summaries()
         if 0 < version < 8:
             self._credit_board_games_to_designers()
+        self.conn.execute("CREATE INDEX IF NOT EXISTS items_by_wishlist ON items(wishlist, media_type)")
         if version < SCHEMA_VERSION:
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
@@ -568,12 +573,17 @@ class Catalog:
         self.conn.execute("DELETE FROM genres WHERE id NOT IN (SELECT genre_id FROM item_genres)")
 
     @staticmethod
-    def _filters(media_type=None, genre=None, alias="items", location=None, origin=None, genre_match="any"):
+    def _filters(media_type=None, genre=None, alias="items", location=None, origin=None, genre_match="any",
+                 wishlist: bool | None = False):
         """WHERE clauses + args for the media-type, genre, location and origin filters.
+        Your collection by default; wishlist=True for your wishlist instead, None for both.
         `genre` may be one genre, a list, or "Rock, Psychedelic rock". With several genres,
         genre_match="any" keeps items with at least one of them; "all" only items with every one.
         Location and origin match the whole value, ignoring case and surrounding spaces."""
-        clauses, args = [], []
+        clauses: builtins.list[str] = []
+        args: builtins.list = []
+        if wishlist is not None:
+            clauses.append(f"{alias}.wishlist = {1 if wishlist else 0}")
         if media_type:
             clauses.append(f"{alias}.media_type = ?")
             args.append(media_type)
@@ -634,15 +644,16 @@ class Catalog:
         return ". ".join(bits)
 
     # ------------------------------------------------------------------ write
-    def add(self, media_type, title, extra=None, **fields) -> int:
-        """Add an item. `genre` may be a list or a string like "Hip-Hop, Jazz rap"."""
+    def add(self, media_type, title, extra=None, wishlist=False, **fields) -> int:
+        """Add an item. `genre` may be a list or a string like "Hip-Hop, Jazz rap".
+        wishlist=True puts it on your wishlist instead of in your collection."""
         genres = fields.pop("genre", None)
         fields["title"] = title
         media_type, core, extra = self._normalize(media_type, fields, extra)
         if not core.get("title"):
             raise ValueError("title is required")
-        cols = ["media_type", *core.keys(), "extra", "extra_text"]
-        vals = [media_type, *core.values(), json.dumps(extra), _flatten_extra(extra)]
+        cols = ["media_type", *core.keys(), "extra", "extra_text", "wishlist"]
+        vals = [media_type, *core.values(), json.dumps(extra), _flatten_extra(extra), 1 if wishlist else 0]
         cur = self.conn.execute(
             f"INSERT INTO items ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", vals
         )
@@ -675,6 +686,14 @@ class Catalog:
             self._discard_cover(current["extra"].get("cover_url"))
         self._embed_items([item_id])
         return True
+
+    def acquire(self, item_id) -> bool:
+        """You've got something from your wishlist: move it into your collection, with today as the
+        day it was added. Everything you filled in comes along. False if it isn't on the wishlist."""
+        cur = self.conn.execute("UPDATE items SET wishlist = 0, added_at = CURRENT_TIMESTAMP, "
+                                "updated_at = CURRENT_TIMESTAMP WHERE id = ? AND wishlist = 1", (item_id,))
+        self.conn.commit()
+        return cur.rowcount > 0
 
     def remove(self, item_id) -> bool:
         """Delete an item. Deleting a set also deletes the entries linked as its parts."""
@@ -1129,7 +1148,7 @@ class Catalog:
                 "names": [defs[k]["name"] for k in keys]}
 
     def find_duplicates(self, media_type, title, creator=None, extra=None, format=None,
-                        exclude_id=None) -> builtins.list[dict]:
+                        exclude_id=None, wishlist=False) -> builtins.list[dict]:
         """Items already in the catalog that this one would duplicate (see duplicates.py).
         The database narrows it down first (the same title, or a code with the same digits),
         so this stays quick while you type, however big the catalog."""
@@ -1140,8 +1159,8 @@ class Catalog:
             clauses.append("replace(replace(extra, ' ', ''), '-', '') LIKE ?")
             args.append(f"%{core}%")
         rows = self.conn.execute(
-            f"SELECT * FROM items WHERE media_type = ? AND ({' OR '.join(clauses)}) AND id NOT IN "
-            "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL)", [media_type, *args])
+            f"SELECT * FROM items WHERE media_type = ? AND wishlist = ? AND ({' OR '.join(clauses)}) AND id NOT IN "
+            "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL)", [media_type, 1 if wishlist else 0, *args])
         return DuplicateIndex([self.to_dict(r) for r in rows]).match(
             media_type, title, creator, extra, format=format, exclude_id=exclude_id)
 
@@ -1172,8 +1191,18 @@ class Catalog:
                     continue
                 core = {k: v for k, v in row.items() if k in CORE_FIELDS}
                 extra = {k: v for k, v in row.items() if k in EXTRA_FIELDS[media_type] or k in COPY_FIELDS}
+                wished = row.get("wishlist", "").casefold() in ("yes", "y", "true", "1", "x")
                 if row.get("part_of"):
                     part_rows.append((media_type, title, core, extra, row))
+                    continue
+                if wished:      # a wishlist row: it's wanted, so owning a copy doesn't make it a duplicate
+                    item_id = self.add(media_type, title, extra=extra, wishlist=True, **core)
+                    for part in self.parse_contents(row.get("contents")):
+                        self.add_part(item_id, **part)
+                    imported_titles.setdefault(sort_name(title), item_id)
+                    if ids_out is not None:
+                        ids_out.append(item_id)
+                    count += 1
                     continue
                 if index is not None and index.match(media_type, title, core.get("creator"), extra,
                                                      format=core.get("format")):
@@ -1192,15 +1221,18 @@ class Catalog:
                 count += 1
             # Parts last, so a set can come before or after its parts in the file.
             for media_type, title, core, extra, row in part_rows:
+                wished = row.get("wishlist", "").casefold() in ("yes", "y", "true", "1", "x")
                 set_id = imported_titles.get(sort_name(row["part_of"])) or next(
-                    (it["id"] for it in self.list(include_parts=False)
+                    (it["id"] for it in self.list(include_parts=False, wishlist=wished)
                      if sort_name(it["title"]) == sort_name(row["part_of"])), None)
+                if set_id and bool((self.get(set_id) or {}).get("wishlist")) != wished:
+                    set_id = None   # a set and its parts are all owned or all wished for
                 if set_id and skip_duplicates and any(
                         p["item"] and sort_name(p["item"]["title"]) == sort_name(title) for p in self.parts(set_id)):
                     if skipped_out is not None:
                         skipped_out.append(title)
                     continue
-                item_id = self.add(media_type, title, extra=extra, **core)
+                item_id = self.add(media_type, title, extra=extra, wishlist=wished, **core)
                 if set_id and not self.set_of(set_id):
                     self.add_part(set_id, row.get("part_kind") or core.get("format") or "Other", item_id=item_id)
                 if ids_out is not None:
@@ -1221,14 +1253,15 @@ class Catalog:
             extra_cols = sorted(extra_cols)
         out = io.StringIO()
         w = csv.DictWriter(out, fieldnames=["media_type", *CORE_FIELDS, *COPY_FIELDS, *extra_cols,
-                                            "contents", "part_of", "part_kind"],
+                                            "contents", "part_of", "part_kind", "wishlist"],
                            extrasaction="ignore")
         w.writeheader()
         in_set = {r["item_id"]: r for r in self.conn.execute(
             "SELECT p.item_id, p.kind, i.title FROM item_parts p JOIN items i ON i.id = p.set_id "
             "WHERE p.item_id IS NOT NULL")}
-        for item in self.list(media_type):
-            row = {**{k: item.get(k) for k in ("media_type", *CORE_FIELDS)}, **item["extra"]}
+        for item in self.list(media_type, wishlist=None):   # the wishlist too, marked "yes"
+            row = {**{k: item.get(k) for k in ("media_type", *CORE_FIELDS)}, **item["extra"],
+                   "wishlist": "yes" if item["wishlist"] else ""}
             row["contents"] = self.contents_text(self.parts(item["id"]))
             if item["id"] in in_set:
                 row["part_of"], row["part_kind"] = in_set[item["id"]]["title"], in_set[item["id"]]["kind"]
@@ -1252,12 +1285,13 @@ class Catalog:
     }
 
     def list(self, media_type=None, genre=None, location=None, origin=None, sort=None,
-             genre_match="any", include_parts=True) -> builtins.list[dict]:
+             genre_match="any", include_parts=True, wishlist: bool | None = False) -> builtins.list[dict]:
         """Items matching the filters. `sort` is one of SORTS; by default everything is
         grouped by media type, and a single type is sorted by title. include_parts=False
-        leaves out entries that are parts of a set (they're shown inside the set)."""
+        leaves out entries that are parts of a set (they're shown inside the set).
+        Your collection by default; wishlist=True for your wishlist, None for both."""
         clauses, args = self._filters(media_type, genre, location=location, origin=origin,
-                                      genre_match=genre_match)
+                                      genre_match=genre_match, wishlist=wishlist)
         if not include_parts:
             clauses.append("id NOT IN (SELECT item_id FROM item_parts WHERE item_id IS NOT NULL)")
         sql = "SELECT * FROM items" + (f" WHERE {' AND '.join(clauses)}" if clauses else "")
@@ -1310,8 +1344,11 @@ class Catalog:
 
     def lend(self, item_id, borrower, loaned_on=None, due_on=None, notes=None) -> int:
         """Record that an item has been lent out. Raises ValueError if it's already out."""
-        if self.get(item_id) is None:
+        item = self.get(item_id)
+        if item is None:
             raise ValueError(f"No item with id {item_id}")
+        if item["wishlist"]:
+            raise ValueError("That's on your wishlist. Once you have it, move it to your collection first.")
         holder = self.set_of(item_id)
         if holder:
             raise ValueError(f"It's part of “{holder['set']['title']}”. Lend the whole set from its page.")
@@ -1812,18 +1849,23 @@ class Catalog:
         """Entries that could be linked into a set as parts, best matches for `query` first:
         not the set itself, not another set, and not already part of one."""
         taken = "SELECT item_id FROM item_parts WHERE item_id IS NOT NULL UNION SELECT set_id FROM item_parts"
+        wished = bool((self.get(set_id) or {}).get("wishlist"))   # parts are on the same side as their set
         if not query.strip():
-            row = self.conn.execute(f"SELECT EXISTS (SELECT 1 FROM items WHERE id != ? AND id NOT IN ({taken}))",
-                                    (set_id,)).fetchone()
+            row = self.conn.execute(f"SELECT EXISTS (SELECT 1 FROM items WHERE id != ? AND wishlist = ? "
+                                    f"AND id NOT IN ({taken}))", (set_id, int(wished))).fetchone()
             return [{}] if row[0] else []     # only says whether there's anything to link
         bad = {r[0] for r in self.conn.execute(taken)} | {set_id}
-        return [it for it in self.search(query, limit=limit + len(bad), semantic=False) if it["id"] not in bad][:limit]
+        return [it for it in self.search(query, limit=limit + len(bad), semantic=False, wishlist=wished)
+                if it["id"] not in bad][:limit]
 
     def _check_linkable(self, set_id, item_id, part_id=None):
         if item_id == set_id:
             raise ValueError("A set can't contain itself.")
-        if self.get(item_id) is None:
+        item = self.get(item_id)
+        if item is None:
             raise ValueError(f"No item with id {item_id}")
+        if item["wishlist"] != (self.get(set_id) or {}).get("wishlist"):
+            raise ValueError("A set and its parts are either all in your collection or all on your wishlist.")
         if self.conn.execute("SELECT 1 FROM item_parts WHERE set_id = ?", (item_id,)).fetchone():
             raise ValueError("That item is a set itself, and a set can't go inside another set.")
         row = self.conn.execute("SELECT set_id, id FROM item_parts WHERE item_id = ?", (item_id,)).fetchone()
@@ -1908,7 +1950,8 @@ class Catalog:
             raise ValueError("No such part.")
         if part["item_id"]:
             return part["item_id"]
-        item_id = self.add(media_type, title or part["label"] or part["kind"], format=part["kind"])
+        wished = bool((self.get(part["set_id"]) or {}).get("wishlist"))   # a wishlist set's parts are wished for too
+        item_id = self.add(media_type, title or part["label"] or part["kind"], format=part["kind"], wishlist=wished)
         self.conn.execute("UPDATE item_parts SET item_id = ? WHERE id = ?", (item_id, part_id))
         self.conn.commit()
         return item_id
@@ -2001,7 +2044,8 @@ class Catalog:
         Each person in a shared credit is listed on their own, counting every item they're in."""
         groups: dict[str, dict] = {}
         for value, n in self.conn.execute(
-                "SELECT creator, COUNT(*) FROM items WHERE media_type = ? AND trim(coalesce(creator, '')) != '' "
+                "SELECT creator, COUNT(*) FROM items WHERE media_type = ? AND wishlist = 0 "
+                "AND trim(coalesce(creator, '')) != '' "
                 "GROUP BY creator", (media_type,)):
             for name in split_creators(value, media_type):
                 g = groups.setdefault(name_key(name), {"count": 0, "spellings": {}})
@@ -2071,11 +2115,12 @@ class Catalog:
                     counts.setdefault(v.casefold(), [v, 0])[1] += n
         return [v for v, _ in sorted(counts.values(), key=lambda p: (-p[1], p[0].casefold()))]
 
-    def counts(self) -> dict:
-        """Items per media type, counting a set once (its linked parts are inside it)."""
+    def counts(self, wishlist=False) -> dict:
+        """Items per media type, counting a set once (its linked parts are inside it).
+        Your collection, or with wishlist=True your wishlist."""
         return {r[0]: r[1] for r in self.conn.execute(
-            "SELECT media_type, COUNT(*) FROM items WHERE id NOT IN "
-            "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL) GROUP BY media_type")}
+            "SELECT media_type, COUNT(*) FROM items WHERE wishlist = ? AND id NOT IN "
+            "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL) GROUP BY media_type", (1 if wishlist else 0,))}
 
     # ------------------------------------------------------------------ search
     def _keyword_scores(self, query, filters: dict, limit) -> dict[int, float]:
@@ -2117,7 +2162,7 @@ class Catalog:
 
     def search(self, query, media_type=None, limit=10, semantic=True,
                alpha=0.5, min_similarity=0.3, genre=None, location=None, origin=None,
-               genre_match="any") -> builtins.list[dict]:
+               genre_match="any", wishlist: bool | None = False) -> builtins.list[dict]:
         """Best matches first. Each result gets `score` (0-1) and `match`.
 
         With an embedder and semantic=True this is hybrid search:
@@ -2126,7 +2171,7 @@ class Catalog:
         Items can surface through either signal; matching both ranks highest.
         """
         filters = {"media_type": media_type, "genre": genre, "location": location, "origin": origin,
-                   "genre_match": genre_match}
+                   "genre_match": genre_match, "wishlist": wishlist}
         kw = self._keyword_scores(query, filters, max(limit * 5, 50))
         top_kw = max(kw.values(), default=0) or 1.0
         kw = {i: s / top_kw for i, s in kw.items()}
@@ -2248,13 +2293,14 @@ class Catalog:
         rows = []
         for start in range(0, len(ids), 900):   # SQLite allows up to 999 values per query
             chunk = list(ids)[start:start + 900]
-            rows += self.conn.execute(f"SELECT * FROM items WHERE id IN ({', '.join('?' * len(chunk))})", chunk).fetchall()
+            rows += self.conn.execute(f"SELECT * FROM items WHERE wishlist = 0 AND id IN ({', '.join('?' * len(chunk))})",
+                                      chunk).fetchall()
         return [self.to_dict(r) for r in rows]
 
     def suggest(self, query, n=3) -> builtins.list[str]:
         """Typo fallback: closest titles/creators by string similarity."""
         names: set[str] = set()
-        for row in self.conn.execute("SELECT title, creator FROM items"):
+        for row in self.conn.execute("SELECT title, creator FROM items WHERE wishlist = 0"):
             names.update(x for x in row if x)
         lookup = {name.lower(): name for name in names}
         return [lookup[h] for h in difflib.get_close_matches(query.lower(), lookup, n=n, cutoff=0.6)]

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% set active_tab = item.media_type %}
+{% set active_tab = 'wishlist' if item.wishlist else item.media_type %}
 {% block title %}{{ item.title }}{% if item.extra.subtitle %}: {{ item.extra.subtitle }}{% endif %} · EncycloMedia{% endblock %}
 {% block head %}
 <style>
@@ -117,6 +117,10 @@
                 font-size: 22px; color: var(--muted); }
   .rel b { display: block; font-size: 14px; line-height: 1.3; margin-top: 3px; }
   .rel small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .wish-box { display: flex; gap: 10px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+              padding: 12px 14px; margin: 0 0 16px; font-size: 14px; background: var(--chip);
+              border: 1px solid var(--accent); border-radius: 10px; }
+  .wish-box form { margin: 0; }
   .partof { display: flex; gap: 10px; align-items: center; padding: 10px 14px; margin: 0 0 16px; font-size: 14px;
             background: var(--chip); border: 1px solid var(--line); border-radius: 10px; }
   .partof b a { color: inherit; }
@@ -166,9 +170,15 @@
 {% endblock %}
 {% block content %}
 {% set t = item.media_type %}
+{% set wish = item.wishlist %}
 <nav class="crumbs">
+  {% if wish %}
+  <a href="{{ url_for('wishlist.wishlist_page') }}">Wishlist</a> ›
+  <a href="{{ url_for('wishlist.wishlist_page', type=t) }}">{{ TYPE_TITLE[t] }}</a> ›
+  {% else %}
   <a href="{{ url_for('browse.index') }}">Catalog</a> ›
   <a href="{{ browse_url({'type': t}) }}">{{ TYPE_TITLE[t] }}</a> ›
+  {% endif %}
   {{ item.title }}
 </nav>
 
@@ -201,7 +211,9 @@
 
     <div class="actions">
       <a class="btn primary" href="{{ url_for('items.edit', item_id=item.id) }}">Edit details</a>
+      {% if not wish %}
       <a class="btn" href="{{ url_for('items.add', copy=item.id) }}" title="Same details, ready to change for another edition or format">Add another copy</a>
+      {% endif %}
       {% if item.media_type == 'music' and not holder %}
       <a class="btn" href="{{ url_for('items.edit', item_id=item.id, pressing=1) }}"
          title="Pick your exact pressing from Discogs: label, catalog number, country and year">{{ 'Change my pressing' if item.extra.discogs_id else 'Find my pressing' }}</a>
@@ -210,7 +222,7 @@
         <a class="btn" href="{{ url }}" target="_blank" rel="noopener">View on {{ name }} ↗</a>
       {% endfor %}
       <form method="post" action="{{ url_for('items.delete', item_id=item.id) }}"
-            data-msg="Delete “{{ item.title }}” from your catalog?{% set linked = parts|selectattr('item')|list %}{% if linked %} Its {{ linked|length }} linked part entr{{ 'y' if linked|length == 1 else 'ies' }} ({{ linked|map(attribute='name')|join(', ') }}) will be deleted too.{% endif %} This can't be undone."
+            data-msg="Delete “{{ item.title }}” from your {{ 'wishlist' if wish else 'catalog' }}?{% set linked = parts|selectattr('item')|list %}{% if linked %} Its {{ linked|length }} linked part entr{{ 'y' if linked|length == 1 else 'ies' }} ({{ linked|map(attribute='name')|join(', ') }}) will be deleted too.{% endif %} This can't be undone."
             onsubmit="return confirm(this.dataset.msg)">
         <button class="danger" type="submit">Delete</button>
       </form>
@@ -222,6 +234,15 @@
       <p class="partof"><span class="part-kind">{{ holder.part.kind }}</span>
         <span>Part {{ holder.part.n }} of <b><a href="{{ url_for('items.item', item_id=holder.set.id) }}#part-{{ holder.part.id }}">{{ holder.set.title }}</a></b>.
         It's stored, lent and counted with the set.</span></p>
+    {% endif %}
+    {% if wish and not holder %}
+      <div class="wish-box">
+        <div><b>On your wishlist</b>
+          <span class="muted">since {{ nice_date((item.added_at or '')[:10]) or 'a while ago' }}. It isn't counted in your catalog.</span></div>
+        <form method="post" action="{{ url_for('wishlist.got_it', item_id=item.id) }}">
+          <button class="primary" type="submit">Got it: add to my collection</button>
+        </form>
+      </div>
     {% endif %}
     <span class="pill t-{{ t }}">{{ t }}</span>
     <h1>{{ item.title }}</h1>
@@ -482,6 +503,7 @@
     </section>
     {% endif %}
 
+    {% if not wish %}
     <section id="circulation" class="circulation">
       <h2>Circulation</h2>
       <div class="circ-box">
@@ -570,6 +592,7 @@
         <button type="submit">Add to collection</button>
       </form>
     </section>
+    {% endif %}
 
     {% if item.tags %}
       <section>
@@ -588,7 +611,7 @@
     {% endif %}
 
     <p class="stamp">
-      Added {{ (item.added_at or '')[:10] }}{% if item.updated_at %} · Last edited {{ item.updated_at[:10] }}{% endif %}
+      {{ 'Added to your wishlist' if wish else 'Added' }} {{ (item.added_at or '')[:10] }}{% if item.updated_at %} · Last edited {{ item.updated_at[:10] }}{% endif %}
     </p>
     </div>
   </div>

@@ -32,14 +32,15 @@
 {% endblock %}
 {% block content %}
 <div class="crumbs"><a href="{{ url_for('friends.friends_page') }}">Friends</a> ›
-  <a href="{{ url_for('friends.friend_page', friend_id=friend.id, type=item.media_type) }}">{{ name }}’s collection</a></div>
+  <a href="{{ url_for('friends.friend_page', friend_id=friend.id, type=item.media_type) }}">{{ name }}’s collection</a>
+  {%- if item.wishlist %} › <a href="{{ url_for('friends.friend_page', friend_id=friend.id, type=item.media_type, show='wishes') }}">Wishlist</a>{% endif %}</div>
 <div class="layout">
   <div class="art {{ item.media_type }}">
     {% if cover %}<img src="{{ cover }}" alt="Cover of {{ item.title }}" onerror="this.remove()">{% else %}
     <div class="ph ph-{{ placeholder(item).n }}" aria-hidden="true"><b>{{ item.title }}</b>{% if item.creator %}<span>{{ item.creator }}</span>{% endif %}</div>{% endif %}
   </div>
   <div>
-    <div class="whose">{{ name }}’s {{ ITEM_NOUN[item.media_type] }}</div>
+    <div class="whose">{{ ('On ' ~ name ~ '’s wishlist') if item.wishlist else name ~ '’s ' ~ ITEM_NOUN[item.media_type] }}</div>
     <h1>{{ item.title }}</h1>
     {% if item.extra.subtitle %}<div class="by">{{ item.extra.subtitle }}</div>{% endif %}
     {% if item.creator %}<div class="by">{{ credit_phrase(item) }} {{ item.creator }}</div>{% endif %}
@@ -47,9 +48,14 @@
     {% if matches %}
     <div class="have yes"><b>You have this too.</b>
       <ul>{% for m in matches %}<li><a href="{{ url_for('items.item', item_id=m.id) }}">{{ m.title }}</a>{% if copy_label(m) != 'Copy' %} · {{ copy_label(m) }}{% endif %}</li>{% endfor %}</ul></div>
+    {% elif wished %}
+    <div class="have">It’s on your wishlist too:
+      {% for m in wished %}<a href="{{ url_for('items.item', item_id=m.id) }}">{{ m.title }}</a>{{ ', ' if not loop.last }}{% endfor %}.
+      {% if not item.wishlist %}Maybe {{ name }} would lend it to you.{% endif %}</div>
     {% else %}
     <div class="have">You don’t have this {{ ITEM_NOUN[item.media_type] }}.
-      <a href="{{ url_for('items.add', type=item.media_type, friend=friend.id, from_item=item.id) }}">Add it to your catalog</a></div>
+      <a href="{{ url_for('items.add', type=item.media_type, friend=friend.id, from_item=item.id) }}">Add it to your catalog</a>
+      or <a href="{{ url_for('items.add', type=item.media_type, friend=friend.id, from_item=item.id, wishlist=1) }}">add it to your wishlist</a></div>
     {% endif %}
 
     <table class="facts">
@@ -57,7 +63,7 @@
       {% for f in EXTRA_FIELDS[item.media_type] if item.extra.get(f) and f not in ('synopsis', 'subtitle', 'tracklist', 'discogs_id') %}
       <tr><td>{{ label(f) }}</td><td>{{ item.extra[f] }}</td></tr>
       {% endfor %}
-      <tr><td>{{ name }} has</td><td>{% for c in copies %}{{ copy_label(c) }}{{ ', ' if not loop.last }}{% endfor %}</td></tr>
+      <tr><td>{{ name ~ ' would like' if item.wishlist else name ~ ' has' }}</td><td>{% for c in copies %}{{ copy_label(c) }}{{ ', ' if not loop.last }}{% endfor %}</td></tr>
     </table>
     {% if item.genres %}<div class="genres">{% for g in item.genres %}<span>{{ g }}</span>{% endfor %}</div>{% endif %}
     {% if item.extra.synopsis %}<h2>Synopsis</h2><div class="synopsis">{{ item.extra.synopsis }}</div>{% endif %}

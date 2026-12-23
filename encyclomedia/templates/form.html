@@ -1,6 +1,7 @@
 {% extends "base.html" %}
-{% set active_tab = item.media_type if item.id else '' %}
-{% block title %}{{ item.title or 'Add item' }} · EncycloMedia{% endblock %}
+{% set wish = item.wishlist %}
+{% set active_tab = 'wishlist' if wish else item.media_type if item.id else '' %}
+{% block title %}{{ item.title or ('Add to wishlist' if wish else 'Add item') }} · EncycloMedia{% endblock %}
 {% block head %}
 <style>
   .layout { display: grid; grid-template-columns: 1fr 320px; gap: 24px; align-items: start; }
@@ -117,24 +118,42 @@
     Saving takes you back to the set. Where it's stored and who has it are recorded on the set.</p>{% endif %}
   {% elif item.copy_of %}<h1>Add another copy</h1>
   <p class="muted" style="margin:-8px 0 14px;font-size:14px">Copied from “{{ item.copy_of }}”. Fill in what's different about this copy (edition, location, condition, format…), then save.</p>
+  {% elif wish %}<h1>Add to wishlist</h1>
+  <p class="muted" style="margin:-8px 0 14px;font-size:14px">Something you'd like to have. Look it up and fill it in as
+    usual; it stays on your wishlist, out of your catalog, until you click <b>Got it</b>.</p>
   {% else %}<h1>Add item</h1>{% endif %}
+  {% if item.id and wish %}<p class="muted" style="margin:-8px 0 14px;font-size:14px">On your
+    <a href="{{ url_for('wishlist.wishlist_page') }}">wishlist</a>.</p>{% endif %}
   {% if not item.id %}
+  <div class="dup-warning" id="wishNotice" role="status" {{ 'hidden' if wish or not wished }}>
+    <b>This is on your wishlist.</b>
+    <ul id="wishList">
+      {% for d in wished or [] %}
+        <li><a href="{{ url_for('items.item', item_id=d.id) }}" target="_blank">{{ d.title }}</a>
+          <span class="muted">{{ item_summary(d) }}</span></li>
+      {% endfor %}
+    </ul>
+    <p class="muted">Got it? Open it and click <b>Got it</b> to move it into your collection with what you've
+      already filled in, instead of adding it again.</p>
+  </div>
   <div class="dup-warning" id="dupWarning" role="status" {{ 'hidden' if not duplicates }}>
-    <b>You already have this.</b>
+    <b>You already have this{{ ' in your collection' if wish }}.</b>
     <ul id="dupList">
       {% for d in duplicates or [] %}
         <li><a href="{{ url_for('items.item', item_id=d.id) }}" target="_blank">{{ d.title }}</a>
           <span class="muted">{{ item_summary(d) }}</span></li>
       {% endfor %}
     </ul>
-    <p class="muted">If this is another copy, add it anyway. Setting its format or edition (vinyl vs CD,
-      paperback vs hardcover) tells the copies apart.</p>
+    <p class="muted">{% if wish %}If you'd like another copy (say, a different edition), add it to your wishlist anyway.
+      {% else %}If this is another copy, add it anyway. Setting its format or edition (vinyl vs CD,
+      paperback vs hardcover) tells the copies apart.{% endif %}</p>
     {% if cover_lost %}<p class="muted"><b>Choose the cover image again</b>: browsers can't keep a chosen file.</p>{% endif %}
   </div>
   {% endif %}
   <form method="post" id="itemForm" enctype="multipart/form-data">
     {% if item.copy_of %}<input type="hidden" name="allow_duplicate" value="1">{% endif %}
     <input type="hidden" name="allow_duplicate" value="1" id="allowDuplicate" {{ 'disabled' if not duplicates }}>
+    {% if wish and not item.id %}<input type="hidden" name="wishlist" value="1">{% endif %}
     <div class="typepick">
       {% for t in MEDIA_TYPES %}
         <label class="t-{{ t }}"><input type="radio" name="media_type" value="{{ t }}" {{ 'checked' if item.media_type == t }}> {{ TYPE_NAME[t] }}</label>
@@ -258,12 +277,13 @@
     {% endif %}
     <div class="actions">
       <button class="primary" type="submit" id="saveBtn">{{ 'Save' if item.id else
-        ('Add anyway' if duplicates else 'Add to catalog') }}</button>
-      <a class="btn" href="{{ url_for('items.item', item_id=item.id) if item.id else url_for('browse.index') }}">Cancel</a>
+        ('Add anyway' if duplicates else ('Add to wishlist' if wish else 'Add to catalog')) }}</button>
+      <a class="btn" href="{{ url_for('items.item', item_id=item.id) if item.id else
+        (url_for('wishlist.wishlist_page') if wish else url_for('browse.index')) }}">Cancel</a>
     </div>
   </form>
   {% if item.id %}
-  <form method="post" action="{{ url_for('items.delete', item_id=item.id) }}" data-msg="Delete “{{ item.title }}” from your catalog? This can't be undone." onsubmit="return confirm(this.dataset.msg)" style="margin-top:10px">
+  <form method="post" action="{{ url_for('items.delete', item_id=item.id) }}" data-msg="Delete “{{ item.title }}” from your {{ 'wishlist' if wish else 'catalog' }}? This can't be undone." onsubmit="return confirm(this.dataset.msg)" style="margin-top:10px">
     <button class="danger" type="submit">Delete item</button>
   </form>
   {% endif %}
@@ -501,22 +521,27 @@ syncType();
       creator: form.elements['creator'].value.trim(), format: form.elements['format'].value.trim(),
       isbn: field('isbn'), barcode: field('barcode'), upc: field('upc'), edition: field('edition'),
       platform: field('platform')});
+    {% if wish %}p.set('wishlist', '1');{% endif %}
     if (p.toString() === last) return;
     last = p.toString();
-    let matches = [];
+    let matches = [], wished = [];
     if (p.get('title')) {
-      try { matches = (await (await fetch(`{{ url_for('api.api_duplicates') }}?${p}`)).json()).matches; }
+      try { ({matches, wished} = await (await fetch(`{{ url_for('api.api_duplicates') }}?${p}`)).json()); }
       catch (e) { return; }  // offline: the server still checks when you save
     }
-    list.replaceChildren(...matches.map(m => {
+    const rows = found => found.map(m => {
       const li = document.createElement('li'), a = document.createElement('a'), s = document.createElement('span');
       a.href = m.url; a.target = '_blank'; a.textContent = m.title;
       s.className = 'muted'; s.textContent = ' ' + m.summary;
       li.append(a, s); return li;
-    }));
+    });
+    list.replaceChildren(...rows(matches));
     box.hidden = !matches.length;
     allow.disabled = !matches.length;
-    saveBtn.textContent = matches.length ? 'Add anyway' : 'Add to catalog';
+    const wishBox = document.getElementById('wishNotice');
+    document.getElementById('wishList').replaceChildren(...rows(wished || []));
+    wishBox.hidden = {{ 'true' if wish else '!(wished || []).length' }};
+    saveBtn.textContent = matches.length ? 'Add anyway' : {{ ('Add to wishlist' if wish else 'Add to catalog')|tojson }};
   }
   const soon = () => { clearTimeout(timer); timer = setTimeout(check, 350); };
   form.addEventListener('input', e => { if (e.target.name && !e.target.closest('.chipbox')) soon(); });

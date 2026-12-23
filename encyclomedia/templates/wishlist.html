@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% set active_tab = 'wishlist' %}
+{% block title %}Wishlist · EncycloMedia{% endblock %}
+{% block head %}
+<style>
+  .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 6px; }
+  .page-head h1 { font-family: Georgia, "Times New Roman", serif; font-size: 30px; margin: 0; }
+  .intro { font-size: 14px; max-width: 680px; margin: 4px 0 16px; }
+  .types { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .types a { font-size: 13px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; color: var(--ink); }
+  .types a.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .types a .n { opacity: .7; margin-left: 3px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .bar form.find { display: flex; gap: 8px; flex: 1 1 320px; max-width: 520px; }
+  .bar form.find input { flex: 1; }
+  .bar select { width: auto; }
+  .count { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  .wish { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .wish li { position: relative; display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 14px; align-items: center;
+             background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .wish li:hover { border-color: var(--accent); }
+  .wish h3 { margin: 0 0 2px; font-size: 16px; }
+  .wish h3 a { color: inherit; text-decoration: none; }
+  .wish h3 a::after { content: ""; position: absolute; inset: 0; }   /* whole row opens the item */
+  .wish .sub { font-size: 13px; color: var(--muted); }
+  .wish .note { font-size: 12px; color: var(--muted); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wish .friend-has { font-size: 12px; color: var(--ok); font-weight: 600; margin-top: 3px; }
+  .cover { width: 54px; height: 72px; border-radius: 4px; background: var(--line); object-fit: cover; }
+  .cover.square { height: 54px; }
+  .ph { display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.92);
+        font-family: Georgia, "Times New Roman", serif; font-weight: 600; font-size: 17px; }
+  .ph.ph-0 { background: #6f4e37; } .ph.ph-1 { background: #3f5f7a; } .ph.ph-2 { background: #5c6b3f; }
+  .ph.ph-3 { background: #7a4a5c; } .ph.ph-4 { background: #4d5568; } .ph.ph-5 { background: #8a6a2f; }
+  .wish .tools { position: relative; z-index: 1; display: flex; gap: 6px; align-items: center; }
+  .wish .tools form { margin: 0; }
+  .wish .tools button { white-space: nowrap; }
+  .empty { background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; padding: 22px; text-align: center; }
+  .empty p { margin: 0 0 12px; color: var(--muted); }
+  @media (max-width: 560px) {
+    .wish li { grid-template-columns: 46px minmax(0, 1fr); }
+    .cover { width: 46px; height: 62px; } .cover.square { height: 46px; }
+    .wish .tools { grid-column: 2; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Wishlist</h1>
+    <div class="stats muted">{{ total }} thing{{ '' if total == 1 else 's' }} you'd like to have</div>
+  </div>
+  <a class="btn primary" href="{{ url_for('items.add', wishlist=1, type=media_type) if media_type else url_for('items.add', wishlist=1) }}">Add to wishlist</a>
+</div>
+<p class="intro muted">Things you want but don't have yet. They aren't counted in your catalog, Stats or Creators.
+  When you get one, click <b>Got it</b> to move it into your collection with everything you filled in.</p>
+
+{% if total %}
+<nav class="types" aria-label="Media types">
+  <a href="{{ page_url(type=None) }}" class="{{ 'on' if not media_type }}">All<span class="n">{{ total }}</span></a>
+  {% for t in MEDIA_TYPES if counts.get(t) %}
+  <a href="{{ page_url(type=t) }}" class="{{ 'on' if media_type == t }}">{{ TYPE_TITLE[t] }}<span class="n">{{ counts[t] }}</span></a>
+  {% endfor %}
+</nav>
+
+<div class="bar">
+  <form class="find" method="get" action="{{ url_for('wishlist.wishlist_page') }}">
+    {% if media_type %}<input type="hidden" name="type" value="{{ media_type }}">{% endif %}
+    {% if sort != 'added' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="Search your wishlist" aria-label="Search your wishlist">
+    <button type="submit">Search</button>
+    {% if q %}<a class="btn" href="{{ page_url(q=None) }}">Clear</a>{% endif %}
+  </form>
+  {% if not q %}
+  <form method="get" action="{{ url_for('wishlist.wishlist_page') }}">
+    {% if media_type %}<input type="hidden" name="type" value="{{ media_type }}">{% endif %}
+    <select name="sort" aria-label="Sort by" onchange="this.form.submit()">
+      {% for value, name in sorts.items() %}<option value="{{ value }}" {{ 'selected' if sort == value }}>Sort: {{ name }}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit">Sort</button></noscript>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if items %}
+{% if q %}<p class="count">{{ items|length }} match{{ '' if items|length == 1 else 'es' }} for “{{ q }}”</p>{% endif %}
+<ul class="wish">
+  {% for it in items %}
+  <li id="item-{{ it.id }}">
+    {% set square = it.media_type == 'music' %}
+    {% if it.extra.cover_url %}<img class="cover {{ 'square' if square }}" src="{{ it.extra.cover_url }}" alt="" loading="lazy"
+      onerror="this.replaceWith(Object.assign(document.createElement('div'), {className: 'cover ph ph-{{ placeholder(it).n }}{{ ' square' if square }}', textContent: {{ placeholder(it).initials|tojson|forceescape }}}))">
+    {% else %}<div class="cover ph ph-{{ placeholder(it).n }} {{ 'square' if square }}" aria-hidden="true">{{ placeholder(it).initials }}</div>{% endif %}
+    <div>
+      <h3><a href="{{ url_for('items.item', item_id=it.id) }}">{{ it.title }}</a></h3>
+      <div class="sub">
+        {% if not media_type %}<span class="pill t-{{ it.media_type }}">{{ it.media_type }}</span>{% endif %}
+        {{ [it.creator, it.year, it.format, it.extra.platform]|select|join(' · ') }}
+      </div>
+      {% if owners.get(it.id) %}<div class="friend-has">{{ owners[it.id]|join(', ') }} {{ 'has' if owners[it.id]|length == 1 else 'have' }} this</div>{% endif %}
+      {% if it.notes %}<div class="note">{{ it.notes }}</div>{% endif %}
+    </div>
+    <div class="tools">
+      <form method="post" action="{{ url_for('wishlist.got_it', item_id=it.id) }}">
+        <input type="hidden" name="next" value="wishlist">
+        {% if media_type %}<input type="hidden" name="type" value="{{ media_type }}">{% endif %}
+        <button class="primary" type="submit" title="Move “{{ it.title }}” into your collection">Got it</button>
+      </form>
+      <a class="btn" href="{{ url_for('items.edit', item_id=it.id) }}">Edit</a>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% elif q %}
+<p class="muted">Nothing on your wishlist matches “{{ q }}”.</p>
+{% else %}
+<div class="empty">
+  <p>{{ 'No ' ~ TYPE_PLURAL[media_type] ~ ' on your wishlist yet.' if media_type else 'Your wishlist is empty.' }}
+    Add something you'd like to have: look it up and auto-fill it just like an item in your catalog.</p>
+  <a class="btn primary" href="{{ url_for('items.add', wishlist=1, type=media_type) if media_type else url_for('items.add', wishlist=1) }}">Add to wishlist</a>
+</div>
+{% endif %}
+{% endblock %}

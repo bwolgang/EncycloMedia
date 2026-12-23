@@ -21,7 +21,11 @@ collection.json:
      "share_id": "…", "name": "Ben", "shared_at": "2026-12-16T13:20:00",
      "items": [{"media_type": "book", "title": "Dune", "creator": "Frank Herbert", "year": 1965,
                 "genre": "Science Fiction", "format": "Paperback",
-                "extra": {"isbn": "…", "edition": "…", …}, "cover": "covers/1.jpg"}, …]}
+                "extra": {"isbn": "…", "edition": "…", …}, "cover": "covers/1.jpg"}, …],
+     "wishlist": [ …the same, for what's on Ben's wishlist… ]}
+
+The wishlist has its own list (added in 2.18.0), so an older EncycloMedia simply doesn't see it,
+rather than mistaking it for things Ben has.
 
 Private details never leave your computer: where each copy is kept, where it came from, its
 condition, and your loans. Notes and tags are left out unless you choose to include them.
@@ -79,7 +83,8 @@ CREATE TABLE IF NOT EXISTS friend_items (
     tags        TEXT,
     notes       TEXT,
     extra       TEXT NOT NULL DEFAULT '{}',
-    cover       TEXT                    -- a file name in the friend's covers folder, or a web address
+    cover       TEXT,                   -- a file name in the friend's covers folder, or a web address
+    wishlist    INTEGER NOT NULL DEFAULT 0   -- 1: on their wishlist, not something they have
 );
 CREATE INDEX IF NOT EXISTS friend_items_by_friend ON friend_items (friend_id, media_type);
 """
@@ -131,41 +136,50 @@ def _small_cover(path: Path) -> tuple[bytes, str] | None:
         return None
 
 
-def build(cat, name: str, media_types, include_covers=True, include_notes=False, now=None) -> bytes:
-    """A share file (zip bytes) of the chosen media types of your catalog."""
+def build(cat, name: str, media_types, include_covers=True, include_notes=False, include_wishlist=True,
+          now=None) -> bytes:
+    """A share file (zip bytes) of the chosen media types of your catalog, and of your wishlist."""
     name = name.strip()
     if not name:
         raise ShareError("Add your name, so your friend knows whose collection it is.")
-    types = [t for t in media_types if t in cat.counts()]
+    wish_counts = cat.counts(wishlist=True) if include_wishlist else {}
+    types = [t for t in media_types if t in cat.counts() or t in wish_counts]
     if not types:
         raise ShareError("Choose at least one kind of item that's in your catalog.")
     cat.set_setting("share_name", name)
-    items: list[dict] = []
+    lists: dict[str, list[dict]] = {"items": [], "wishlist": []}
+    pictures = 0
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for t in types:
-            for item in cat.list(media_type=t):
-                extra = {k: v for k, v in (item.get("extra") or {}).items()
-                         if k not in PRIVATE_EXTRA and k != "cover_url" and v not in (None, "")}
-                entry = {"media_type": t, "title": item["title"], "creator": item.get("creator"),
-                         "year": item.get("year"), "genre": item.get("genre"), "format": item.get("format"),
-                         "extra": extra}
-                if include_notes:
-                    entry.update(notes=item.get("notes"), tags=item.get("tags"))
-                cover = str((item.get("extra") or {}).get("cover_url") or "")
-                if re.match(r"https?://", cover, re.I):
-                    entry["cover"] = cover            # a picture on the web: its address is enough
-                elif cover and include_covers:
-                    path = cat.cover_file(covers.filename_from_url(cover) or "")
-                    small = _small_cover(path) if path else None
-                    if small:
-                        entry["cover"] = f"covers/{len(items) + 1}.{small[1]}"
-                        z.writestr(entry["cover"], small[0], compress_type=zipfile.ZIP_STORED)
-                items.append({k: v for k, v in entry.items() if v not in (None, "", {})})
+        for key, wished in (("items", False), ("wishlist", True)):
+            if wished and not include_wishlist:
+                continue
+            for t in types:
+                for item in cat.list(media_type=t, wishlist=wished):
+                    extra = {k: v for k, v in (item.get("extra") or {}).items()
+                             if k not in PRIVATE_EXTRA and k != "cover_url" and v not in (None, "")}
+                    entry = {"media_type": t, "title": item["title"], "creator": item.get("creator"),
+                             "year": item.get("year"), "genre": item.get("genre"), "format": item.get("format"),
+                             "extra": extra}
+                    if include_notes:
+                        entry.update(notes=item.get("notes"), tags=item.get("tags"))
+                    cover = str((item.get("extra") or {}).get("cover_url") or "")
+                    if re.match(r"https?://", cover, re.I):
+                        entry["cover"] = cover            # a picture on the web: its address is enough
+                    elif cover and include_covers:
+                        path = cat.cover_file(covers.filename_from_url(cover) or "")
+                        small = _small_cover(path) if path else None
+                        if small:
+                            pictures += 1
+                            entry["cover"] = f"covers/{pictures}.{small[1]}"
+                            z.writestr(entry["cover"], small[0], compress_type=zipfile.ZIP_STORED)
+                    lists[key].append({k: v for k, v in entry.items() if v not in (None, "", {})})
         from . import __version__  # (not at the top: the package imports this module while loading)
         doc = {"format": FORMAT, "version": FORMAT_VERSION, "app_version": __version__,
                "share_id": my_share_id(cat), "name": name,
-               "shared_at": (now or datetime.now()).isoformat(timespec="seconds"), "items": items}
+               "shared_at": (now or datetime.now()).isoformat(timespec="seconds"), "items": lists["items"]}
+        if include_wishlist:
+            doc["wishlist"] = lists["wishlist"]
         z.writestr(JSON_NAME, json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
     return buf.getvalue()
 
@@ -206,7 +220,9 @@ def read(data: bytes) -> tuple[dict, dict[str, bytes]]:
                              "Update EncycloMedia (Settings → Updates) and open it again.")
         if not _text(doc.get("share_id")) or not _text(doc.get("name")) or not isinstance(doc.get("items"), list):
             raise ShareError("That shared collection is damaged and can't be read.")
-        if len(doc["items"]) > MAX_ITEMS:
+        if not isinstance(doc.get("wishlist", []), list):
+            doc["wishlist"] = []
+        if len(doc["items"]) + len(doc.get("wishlist", [])) > MAX_ITEMS:
             raise ShareError("That shared collection has more items than EncycloMedia can open.")
         pictures = {}
         for entry in z.infolist():
@@ -235,7 +251,8 @@ def open_share(cat, data: bytes, media_types=None, now=None) -> tuple[int, bool]
         raise ShareError("That's your own collection. Send it to a friend, and open theirs here.")
     known = media_types or MEDIA_TYPES
     rows = []
-    for entry in doc["items"]:
+    entries = [(e, 0) for e in doc["items"]] + [(e, 1) for e in doc.get("wishlist", [])]
+    for entry, wished in entries:
         if not isinstance(entry, dict) or entry.get("media_type") not in known or not _text(entry.get("title")):
             continue   # e.g. a media type this version doesn't have yet
         year = entry.get("year")
@@ -249,7 +266,7 @@ def open_share(cat, data: bytes, media_types=None, now=None) -> tuple[int, bool]
                      year if isinstance(year, int) and 0 < year < 10000 else None,
                      _text(entry.get("genre"), 500), _text(entry.get("format"), 100),
                      _text(entry.get("tags"), 1000), _text(entry.get("notes"), 20000),
-                     json.dumps(extra, ensure_ascii=False), cover))
+                     json.dumps(extra, ensure_ascii=False), wished, cover))
     opened = (now or datetime.now()).isoformat(timespec="seconds")
     conn = cat.conn
     found = conn.execute("SELECT id FROM friends WHERE share_id = ?", (share_id,)).fetchone()
@@ -280,21 +297,23 @@ def open_share(cat, data: bytes, media_types=None, now=None) -> tuple[int, bool]
                 cover = None
             saved.append((friend_id, *row[:-1], cover))
         conn.executemany("INSERT INTO friend_items (friend_id, media_type, title, creator, year, genre, format, "
-                         "tags, notes, extra, cover) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", saved)
+                         "tags, notes, extra, wishlist, cover) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", saved)
     return friend_id, not found
 
 
 # ------------------------------------------------------------------ friends
 def friends(cat) -> list[dict]:
     rows = cat.conn.execute(
-        "SELECT f.*, COUNT(i.id) AS item_count FROM friends f LEFT JOIN friend_items i ON i.friend_id = f.id "
+        "SELECT f.*, COUNT(i.id) - COALESCE(SUM(i.wishlist), 0) AS item_count, COALESCE(SUM(i.wishlist), 0) AS wish_count "
+        "FROM friends f LEFT JOIN friend_items i ON i.friend_id = f.id "
         "GROUP BY f.id ORDER BY COALESCE(f.nickname, f.name) COLLATE NOCASE").fetchall()
     out = []
     for r in rows:
         f = dict(r)
         f["display_name"] = f["nickname"] or f["name"]
         f["counts"] = dict(cat.conn.execute(
-            "SELECT media_type, COUNT(*) FROM friend_items WHERE friend_id = ? GROUP BY media_type", (f["id"],)).fetchall())
+            "SELECT media_type, COUNT(*) FROM friend_items WHERE friend_id = ? AND wishlist = 0 GROUP BY media_type",
+            (f["id"],)).fetchall())
         out.append(f)
     return out
 
@@ -318,9 +337,13 @@ def remove(cat, friend_id) -> bool:
     return gone
 
 
-def friend_items(cat, friend_id, media_type=None) -> list[dict]:
+def friend_items(cat, friend_id, media_type=None, wishlist: bool | None = False) -> list[dict]:
+    """What a friend shared: what they have, or with wishlist=True what's on their wishlist (None: both)."""
     sql = "SELECT * FROM friend_items WHERE friend_id = ?"
     args: list = [friend_id]
+    if wishlist is not None:
+        sql += " AND wishlist = ?"
+        args.append(1 if wishlist else 0)
     if media_type:
         sql += " AND media_type = ?"
         args.append(media_type)

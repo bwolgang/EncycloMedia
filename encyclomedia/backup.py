@@ -75,12 +75,15 @@ def check_folder(folder) -> Path:
 
 def _counts(conn) -> dict:
     """Items per media type, the way the tabs count them (a set's parts are inside the set)."""
-    try:
-        rows = conn.execute("SELECT media_type, COUNT(*) FROM items WHERE id NOT IN "
-                            "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL) GROUP BY media_type")
-    except sqlite3.DatabaseError:
-        rows = conn.execute("SELECT media_type, COUNT(*) FROM items GROUP BY media_type")
-    return {t: n for t, n in rows}
+    for sql in ("SELECT media_type, COUNT(*) FROM items WHERE wishlist = 0 AND id NOT IN "      # your collection
+                "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL) GROUP BY media_type",
+                "SELECT media_type, COUNT(*) FROM items WHERE id NOT IN "                         # before wishlists
+                "(SELECT item_id FROM item_parts WHERE item_id IS NOT NULL) GROUP BY media_type"):
+        try:
+            return {t: n for t, n in conn.execute(sql)}
+        except sqlite3.DatabaseError:
+            continue
+    return {t: n for t, n in conn.execute("SELECT media_type, COUNT(*) FROM items GROUP BY media_type")}
 
 
 def make_backup(db_path, folder=None, kind="manual") -> Path:

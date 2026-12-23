@@ -2,6 +2,7 @@
 
     browse       the All page, each media type's page, the Creators page
     items        add / view / edit / delete an item, cover images
+    wishlist     the Wishlist page, and moving what you've got into your collection
     sets         the parts of box sets and deluxe editions
     loans        lending and the Loans page
     collections  your ranked lists
@@ -30,7 +31,8 @@ from . import (
                               sets,
                               settings,
                               stats,
+                              wishlist,
 )
 
-BLUEPRINTS = [m.bp for m in (browse, items, sets, loans, collections, friends, genres, data, backups, bulk, stats,
+BLUEPRINTS = [m.bp for m in (browse, items, wishlist, sets, loans, collections, friends, genres, data, backups, bulk, stats,
                               network, settings, api)]

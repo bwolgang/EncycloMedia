@@ -42,6 +42,8 @@
   .badge { position: absolute; left: 6px; bottom: 6px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
     background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
   .badge.both { background: var(--ok); border-color: var(--ok); color: var(--panel); }   /* readable in light and dark */
+  .badge.wanted { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .wish-note { font-size: 14px; color: var(--muted); margin: -6px 0 14px; }
   .card .t { font-size: 14px; font-weight: 600; margin-top: 6px; line-height: 1.25; }
   .card .c { font-size: 12px; color: var(--muted); }
   .card .f { font-size: 11px; color: var(--muted); }
@@ -67,12 +69,15 @@
 
 {% set t = totals[media_type or 'all'] %}
 <div class="tiles" role="group" aria-label="Compare">
-  {% for key, n in (('all', t.theirs), ('both', t.both), ('theirs', t.only_theirs), ('mine', t.only_mine)) %}
+  {% for key, n in (('all', t.theirs), ('both', t.both), ('theirs', t.only_theirs), ('mine', t.only_mine),
+                     ('wishes', wish_totals[media_type or 'all'])) if key != 'wishes' or wish_totals.all %}
   <a class="tile {{ 'on' if show == key }}" href="{{ page_url(show=key if key != 'all' else None, page=None) }}">
     <div class="n">{{ n }}</div><div class="label">{{ shows[key] }}</div></a>
   {% endfor %}
 </div>
-{% if t.theirs and t.mine %}
+{% if show == 'wishes' %}
+<p class="wish-note">What {{ name }} would like to have. <b>You have this</b> marks the ones in your collection.</p>
+{% elif t.theirs and t.mine %}
 <p class="overlap">You have <b>{{ t.both }}</b> of {{ name }}’s {{ t.theirs }} {{ TYPE_PLURAL[media_type] if media_type else 'items' }};
   {{ t.overlap }}% of everything either of you has is in both collections.</p>
 {% endif %}
@@ -80,7 +85,8 @@
 <nav class="types" aria-label="Media types">
   <a href="{{ page_url(type=None, page=None) }}" class="{{ 'on' if not media_type }}">All</a>
   {% for ty in types %}
-  <a href="{{ page_url(type=ty, page=None) }}" class="{{ 'on' if media_type == ty }}">{{ TYPE_TITLE[ty] }}{% if totals[ty].theirs %}<span class="n">{{ totals[ty].theirs }}</span>{% endif %}</a>
+  {% set n = wish_totals[ty] if show == 'wishes' else totals[ty].theirs %}
+  <a href="{{ page_url(type=ty, page=None) }}" class="{{ 'on' if media_type == ty }}">{{ TYPE_TITLE[ty] }}{% if n %}<span class="n">{{ n }}</span>{% endif %}</a>
   {% endfor %}
 </nav>
 
@@ -100,7 +106,8 @@
       {% if card.cover %}<img src="{{ card.cover }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
       {% if not card.cover %}<div class="ph ph-{{ placeholder(it).n }}" aria-hidden="true"><b>{{ it.title }}</b>{% if it.creator %}<span>{{ it.creator }}</span>{% endif %}</div>{% endif %}
       {% if card.mine %}<span class="badge">Only you</span>
-      {% elif card.matches %}<span class="badge both">You have this</span>{% endif %}
+      {% elif card.matches %}<span class="badge both">You have this</span>
+      {% elif card.wanted %}<span class="badge wanted">On your wishlist</span>{% endif %}
     </div>
     <div class="t">{{ it.title }}</div>
     {% if it.creator %}<div class="c">{{ it.creator }}{% if it.year %} · {{ it.year }}{% endif %}</div>{% elif it.year %}<div class="c">{{ it.year }}</div>{% endif %}
@@ -117,6 +124,6 @@
 </div>
 {% endif %}
 {% else %}
-<p class="empty">{% if q %}Nothing matches “{{ q }}” here.{% elif show == 'both' %}You don’t have any of the same things yet.{% elif show == 'theirs' %}You have everything {{ name }} has.{% elif show == 'mine' %}{{ name }} has everything you have.{% else %}{{ name }} didn’t share anything here.{% endif %}</p>
+<p class="empty">{% if q %}Nothing matches “{{ q }}” here.{% elif show == 'both' %}You don’t have any of the same things yet.{% elif show == 'theirs' %}You have everything {{ name }} has.{% elif show == 'mine' %}{{ name }} has everything you have.{% elif show == 'wishes' %}Nothing on {{ name }}’s wishlist here.{% else %}{{ name }} didn’t share anything here.{% endif %}</p>
 {% endif %}
 {% endblock %}

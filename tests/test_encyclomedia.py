@@ -4559,3 +4559,157 @@ def test_each_creator_has_their_own_entry(tmp_path):
         assert f">{name}</a>" in page                                         # a link each on the details page
     form = client.get(f"/item/{spider['id']}/edit").get_data(as_text=True)
     assert 'id="fileUnderFirst" >first' in form or 'id="fileUnderFirst" >first' in " ".join(form.split())
+
+
+# --------------------------------------------------------------------------- wishlist
+def _with_wishes(tmp_path):
+    c = Catalog(tmp_path / "wish.db")
+    owned = c.add("book", "Dune", creator="Frank Herbert", genre="Science Fiction", year=1965)
+    wished = c.add("book", "Children of Dune", creator="Frank Herbert", genre="Science Fiction", year=1976,
+                   extra={"isbn": "9780593098240"}, format="Hardcover", wishlist=True)
+    album = c.add("music", "Hounds of Love", creator="Kate Bush", genre="Art pop", wishlist=True)
+    return c, owned, wished, album
+
+
+def test_wishlist_is_kept_out_of_the_catalog(tmp_path):
+    c, owned, wished, album = _with_wishes(tmp_path)
+    assert [i["id"] for i in c.list()] == [owned]
+    assert {i["id"] for i in c.list(wishlist=True)} == {wished, album}
+    assert len(c.list(wishlist=None)) == 3
+    assert c.counts() == {"book": 1} and c.counts(wishlist=True) == {"book": 1, "music": 1}
+    assert [i["id"] for i in c.search("dune", semantic=False)] == [owned]
+    assert [i["id"] for i in c.search("dune", semantic=False, wishlist=True)] == [wished]
+    assert c.stats()["total"] == 1 and dict(c.stats()["creators"]) == {"Frank Herbert": 1}
+    assert c.creators("book")[0]["count"] == 1 and c.creators("music") == []
+    assert [g["name"] for g in c.genres()] == ["Science Fiction"]
+    assert c.find_duplicates("book", "Children of Dune", "Frank Herbert") == []      # not owned
+    assert [d["id"] for d in c.find_duplicates("book", "Children of Dune", "Frank Herbert", wishlist=True)] == [wished]
+    assert all(r["id"] not in (wished, album) for r in c.similar(owned))
+    with pytest.raises(ValueError, match="wishlist"):
+        c.lend(wished, "Conor")
+
+
+def test_got_it_moves_a_wish_into_the_collection(tmp_path):
+    c, owned, wished, _ = _with_wishes(tmp_path)
+    c.conn.execute("UPDATE items SET added_at = '2020-01-01 10:00:00' WHERE id = ?", (wished,))
+    assert c.acquire(wished) and not c.acquire(wished)         # only once
+    got = c.get(wished)
+    assert got["wishlist"] == 0 and got["format"] == "Hardcover" and got["extra"]["isbn"] == "9780593098240"
+    assert not got["added_at"].startswith("2020")             # added to the collection today
+    assert c.counts() == {"book": 2} and c.stats()["total"] == 2
+
+
+def test_wishlist_survives_csv_export_and_import(tmp_path):
+    c, owned, wished, album = _with_wishes(tmp_path)
+    text = c.export_csv()
+    assert "wishlist" in text.splitlines()[0]
+    fresh = Catalog(tmp_path / "fresh.db")
+    assert fresh.import_csv(io.StringIO(text), skip_duplicates=True) == 3
+    assert {i["title"] for i in fresh.list(wishlist=True)} == {"Children of Dune", "Hounds of Love"}
+    assert [i["title"] for i in fresh.list()] == ["Dune"]
+
+
+def test_wishlist_column_is_added_to_older_catalogs(tmp_path):
+    db = tmp_path / "old.db"
+    c = Catalog(db)
+    c.add("book", "Dune")
+    c.conn.close()
+    conn = sqlite3.connect(db)          # pretend it's from before wishlists
+    conn.execute("DROP INDEX items_by_wishlist")
+    conn.execute("ALTER TABLE items DROP COLUMN wishlist")
+    conn.execute("PRAGMA user_version = 8")
+    conn.commit()
+    conn.close()
+    again = Catalog(db)
+    assert again.get(1)["wishlist"] == 0 and again.counts() == {"book": 1}
+    assert again.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_wishlist_pages(tmp_path):
+    c, owned, wished, album = _with_wishes(tmp_path)
+    client = create_app(tmp_path / "wish.db").test_client()
+    page = " ".join(client.get("/wishlist").get_data(as_text=True).split())
+    assert "<h1>Wishlist</h1>" in page and "2 things you'd like to have" in page
+    assert "Children of Dune" in page and "Hounds of Love" in page and ">Dune</a>" not in page
+    assert "Got it" in page
+    assert "Hounds of Love" not in client.get("/wishlist?type=book").get_data(as_text=True)
+    assert "Hounds of Love" in client.get("/wishlist?q=kate").get_data(as_text=True)
+    # Left out of the catalog's pages and counts.
+    books = client.get("/books").get_data(as_text=True)
+    assert "Children of Dune" not in books
+    assert "Children of Dune" not in client.get("/?q=children").get_data(as_text=True)
+    assert re.search(r'Wishlist<span class="menu-n">2</span>', client.get("/").get_data(as_text=True))
+    # The add form, set for the wishlist.
+    form = client.get("/add?wishlist=1&type=book").get_data(as_text=True)
+    assert "<h1>Add to wishlist</h1>" in form and 'name="wishlist" value="1"' in form and ">Add to wishlist</button>" in form
+    resp = client.post("/add", data={"media_type": "movie", "title": "Arrival", "wishlist": "1"})
+    assert resp.headers["Location"] == "/wishlist"
+    arrival = next(i for i in c.list(wishlist=True) if i["title"] == "Arrival")
+    # Adding to the collection something on the wishlist points to it.
+    api = client.get("/api/duplicates?type=book&title=Children+of+Dune&creator=Frank+Herbert").get_json()
+    assert api["matches"] == [] and [m["id"] for m in api["wished"]] == [wished]
+    # Its details page.
+    detail = " ".join(client.get(f"/item/{wished}").get_data(as_text=True).split())
+    assert "On your wishlist" in detail and "Got it: add to my collection" in detail
+    assert 'href="/wishlist">Wishlist</a>' in detail
+    assert "Lend it out" not in detail and "Add to collection" not in detail
+    assert "Lend it out" in client.get(f"/item/{owned}").get_data(as_text=True)
+    # Editing keeps it on the wishlist and goes back there.
+    resp = client.post(f"/item/{arrival['id']}/edit", data={"media_type": "movie", "title": "Arrival", "year": "2016"})
+    assert resp.headers["Location"].startswith("/wishlist") and c.get(arrival["id"])["wishlist"] == 1
+    # Got it.
+    resp = client.post(f"/item/{wished}/got-it", data={"next": "wishlist"})
+    assert resp.headers["Location"] == "/wishlist"
+    assert c.get(wished)["wishlist"] == 0 and "Children of Dune" in client.get("/books").get_data(as_text=True)
+    resp = client.post(f"/item/{album}/got-it")
+    assert resp.headers["Location"] == f"/item/{album}"
+    assert "Your wishlist is empty" not in client.get("/wishlist").get_data(as_text=True)    # Arrival is still on it
+
+
+def test_wishlist_is_shared_with_friends(tmp_path):
+    ben, owned, wished, album = _with_wishes(tmp_path)
+    ben.add("movie", "Arrival", creator="Denis Villeneuve")
+    conor = Catalog(tmp_path / "conor.db")
+    conor.add("book", "Children of Dune", creator="Frank Herbert")           # something on Ben's wishlist
+    conor.add("movie", "Arrival", creator="Denis Villeneuve", wishlist=True)   # Conor wants Ben's Arrival
+    data = sharing.build(ben, "Ben", ["book", "music", "movie"])
+    doc = json.loads(zipfile.ZipFile(io.BytesIO(data)).read("collection.json"))
+    assert {i["title"] for i in doc["items"]} == {"Dune", "Arrival"}
+    assert {i["title"] for i in doc["wishlist"]} == {"Children of Dune", "Hounds of Love"}
+    without = json.loads(zipfile.ZipFile(io.BytesIO(sharing.build(ben, "Ben", ["book"], include_wishlist=False)))
+                         .read("collection.json"))
+    assert "wishlist" not in without
+    friend_id, _ = sharing.open_share(conor, data)
+    assert {i["title"] for i in sharing.friend_items(conor, friend_id)} == {"Dune", "Arrival"}
+    assert {i["title"] for i in sharing.friend_items(conor, friend_id, wishlist=True)} == {"Children of Dune",
+                                                                                            "Hounds of Love"}
+    f = sharing.friend(conor, friend_id)
+    assert f["item_count"] == 2 and f["wish_count"] == 2
+    client = create_app(tmp_path / "conor.db").test_client()
+    page = " ".join(client.get(f"/friends/{friend_id}").get_data(as_text=True).split())
+    assert "On Ben’s wishlist" in page and '<span class="badge wanted">On your wishlist</span>' in page
+    wishes = " ".join(client.get(f"/friends/{friend_id}?show=wishes").get_data(as_text=True).split())
+    assert "Children of Dune" in wishes and "Hounds of Love" in wishes and ">Dune<" not in wishes
+    assert '<span class="badge both">You have this</span>' in wishes
+    hounds = next(i for i in sharing.friend_items(conor, friend_id, wishlist=True) if i["title"] == "Hounds of Love")
+    item_page = " ".join(client.get(f"/friends/{friend_id}/item/{hounds['id']}").get_data(as_text=True).split())
+    assert "On Ben’s wishlist" in item_page and "add it to your wishlist" in item_page
+    # Conor's own wishlist shows that Ben has Arrival.
+    assert "Ben has this" in client.get("/wishlist").get_data(as_text=True)
+    # Older share files (no wishlist) still open.
+    assert sharing.open_share(conor, sharing.build(ben, "Ben", ["book"], include_wishlist=False))[0] == friend_id
+    assert sharing.friend_items(conor, friend_id, wishlist=True) == []
+
+
+def test_a_wishlist_sets_parts_stay_on_the_wishlist(tmp_path):
+    c = Catalog(tmp_path / "sets.db")
+    box = c.add("movie", "The Lord of the Rings Trilogy", wishlist=True)
+    part = c.add_part(box, "Blu-ray", label="The Fellowship of the Ring")
+    film = c.make_part_entry(part[0] if isinstance(part, list) else part, "movie")
+    assert c.get(film)["wishlist"] == 1 and c.counts() == {}
+    owned = c.add("movie", "The Two Towers")
+    with pytest.raises(ValueError, match="all in your collection or all on your wishlist"):
+        c.add_part(box, "Blu-ray", item_id=owned)
+    client = create_app(tmp_path / "sets.db").test_client()
+    client.post(f"/item/{box}/got-it")
+    assert c.get(box)["wishlist"] == 0 and c.get(film)["wishlist"] == 0

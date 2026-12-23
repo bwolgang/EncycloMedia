@@ -28,30 +28,36 @@ def add():
     if request.method == "POST":
         media_type, core, extra = form_to_item()
         fields = {k: v for k, v in core.items() if k != "title"}
+        wished = request.form.get("wishlist") == "1"   # adding to the wishlist, not the collection
         # Already in the catalog? Show what's there and let them choose; "Add anyway"
         # (or coming from "Add another copy") sends allow_duplicate and skips this.
         if not request.form.get("allow_duplicate") and media_type in MEDIA_TYPES and core["title"].strip():
             dups = catalog().find_duplicates(media_type, core["title"], core["creator"], extra,
                                              format=core["format"])
             if dups:
-                item = {"media_type": media_type, **core, "extra": extra, "genres": split_genres(core["genre"])}
+                item = {"media_type": media_type, **core, "extra": extra, "genres": split_genres(core["genre"]),
+                        "wishlist": int(wished)}
                 upload = request.files.get("cover_file")
                 ctx = {**genre_context(), **file_under_context(catalog(), item),
                        "file_under": request.form.get("file_under", "")}
                 return render_template("form.html", item=item, duplicates=dups,
                                        cover_lost=bool(upload and upload.filename), **ctx)
         try:
-            item_id = catalog().add(media_type, core["title"], extra=extra, **fields)
+            item_id = catalog().add(media_type, core["title"], extra=extra, wishlist=wished, **fields)
         except ValueError as e:
             flash(str(e), "error")
-            item = {"media_type": media_type, **core, "extra": extra, "genres": split_genres(core["genre"])}
+            item = {"media_type": media_type, **core, "extra": extra, "genres": split_genres(core["genre"]),
+                    "wishlist": int(wished)}
             return render_template("form.html", item=item, **genre_context()), 400
         save_file_under(catalog(), media_type, core.get("creator"))
         if not apply_cover_upload(item_id):
             return redirect(url_for("items.edit", item_id=item_id))  # item saved; let them retry the image
         if request.form.get("scan_next"):   # cataloging a shelf: straight on to the next one
             flash(f"Added “{core['title'].strip()}”. Scan the next one.", "ok")
-            return redirect(url_for("items.add", type=media_type, scan=1))
+            return redirect(url_for("items.add", type=media_type, scan=1, wishlist=1 if wished else None))
+        if wished:
+            flash(f"Added “{core['title'].strip()}” to your wishlist.", "ok")
+            return redirect(url_for("wishlist.wishlist_page"))
         flash(f"Added “{core['title'].strip()}”.", "ok")
         return redirect(url_for("browse.index"))
     source = catalog().get(request.args.get("copy", type=int) or 0)
@@ -61,10 +67,13 @@ def add():
         # Edition, location, origin and condition describe one physical copy, so start them blank.
         item["extra"] = {k: v for k, v in source["extra"].items() if k not in COPY_FIELDS}
         item["copy_of"] = source["title"]
+        item["wishlist"] = 0
     elif request.args.get("friend", type=int) and request.args.get("from_item", type=int):
         item = _from_friend(request.args.get("friend", type=int), request.args.get("from_item", type=int))
     else:
         item = {"media_type": request.args.get("type", "book"), "extra": {}, "genres": []}
+    if request.args.get("wishlist") == "1":
+        item["wishlist"] = 1
     return render_template("form.html", item=item, **genre_context(), **file_under_context(catalog(), item))
 
 
@@ -123,6 +132,8 @@ def edit(item_id):
         holder = cat.set_of(item_id)
         if holder:  # a part: back to the set it belongs to
             return redirect(url_for("items.item", item_id=holder["set"]["id"]) + f"#part-{holder['part']['id']}")
+        if current["wishlist"]:
+            return redirect(url_for("wishlist.wishlist_page") + f"#item-{item_id}")
         return redirect(url_for("browse.index"))
     return render_template("form.html", item=current, holder=cat.set_of(item_id), **genre_context(),
                            **file_under_context(cat, current))
@@ -137,7 +148,7 @@ def delete(item_id):
         flash(f"Deleted “{current['title']}”.", "ok")
     if holder:
         return redirect(url_for("items.item", item_id=holder["set"]["id"]) + "#contents")
-    return redirect(url_for("browse.index"))
+    return redirect(url_for("wishlist.wishlist_page") if current and current["wishlist"] else url_for("browse.index"))
 
 
 @bp.get("/covers/<filename>")

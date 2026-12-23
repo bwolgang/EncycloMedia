@@ -176,6 +176,24 @@ The tabs along the top switch between **All** and a page for each media type:
   remembers which tab you were on when you reload it.
 - Older links such as `/?type=book` redirect to the matching page.
 
+### Wishlist
+Things you want but don't have yet, kept apart from your catalog. Find it in the ☰ menu under **Wishlist**.
+
+- **Add to wishlist** (on the Wishlist page, or the header's button while you're there) opens the usual add
+  form, with look-up, auto-fill, covers and every field, so a wishlist entry can hold everything an item can:
+  the edition you're after, the format, notes about where you saw it.
+- Wishlist entries aren't part of your catalog: they're left out of the media pages, search, **Stats**,
+  **Creators**, the Genres page, duplicate warnings, loans and collections.
+- **Got it** (on the Wishlist page, or the entry's own page) moves it into your collection with everything you
+  filled in, dated today. Then use **Edit details** to add where you keep it. A set's linked parts come along
+  with it.
+- The Wishlist page has a type filter, a search box and a sort menu. If a friend's shared collection has
+  something on your wishlist, it says so ("Conor has this").
+- Adding something to your catalog that's on your wishlist? The add form points to the wishlist entry, so you
+  can click **Got it** there instead of entering it twice.
+- **Export CSV** includes your wishlist, marked `yes` in a `wishlist` column, and importing that file puts
+  those rows back on your wishlist.
+
 ### Collections
 Your own lists of items from across your catalog, such as "Ben's Top Tens". The **Collections** page (☰ menu,
 `/collections`) shows each collection with its covers and counts, plus a form to create a new one.
@@ -337,7 +355,11 @@ computer, so a collection is shared as a file. Find it in the menu under **Frien
    has**, **You both have**, **Only Ben has** and **Only you have**. There's also a type filter, a search box,
    and how much of your collections overlap. Items you both own are marked **You have this**.
 4. **Click any item** for its details, whether you have it too (with a link to your copy), and **Add it to your
-   catalog**, which fills in the add form with its details.
+   catalog** or **add it to your wishlist**, which fill in the add form with its details.
+5. **Wishlists:** your wishlist goes along too (untick **Include your wishlist** to leave it out). A fifth number,
+   **On Ben's wishlist**, shows what Ben would like, marking what you have. Things Ben has that are on *your*
+   wishlist are marked **On your wishlist**. A file from an older EncycloMedia simply has no wishlist, and an
+   older EncycloMedia opening your file ignores the wishlist rather than mixing it in.
 
 What counts as having the same thing: the same media type, and the same ISBN or barcode, or the same title and
 creator. Other editions and formats count, so your Aja on vinyl matches a friend's Aja on CD, and a paperback

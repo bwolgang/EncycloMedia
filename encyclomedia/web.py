@@ -95,9 +95,10 @@ def create_app(db_path=DB_DEFAULT, embedder=None) -> Flask:
     def nav_counts():
         """Item counts for the media tabs at the top of every page."""
         try:
-            return {"nav_counts": catalog().counts()}
+            cat = catalog()
+            return {"nav_counts": cat.counts(), "wish_count": sum(cat.counts(wishlist=True).values())}
         except Exception:  # never let the tab bar break a page
-            return {"nav_counts": {}}
+            return {"nav_counts": {}, "wish_count": 0}
 
     @app.context_processor
     def backup_reminder():

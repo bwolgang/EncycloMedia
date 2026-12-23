@@ -46,20 +46,23 @@
   <h2>Share your collection</h2>
   <p>Download a file of your collection and send it to a friend however you like: by email, in a message,
     with AirDrop or on a USB stick. They open it on their own Friends page.</p>
-  {% if counts %}
+  {% if counts or wish_counts %}
   <form method="post" action="{{ url_for('friends.share') }}">
     <label class="field">Your name, as your friend will see it
       <input type="text" name="name" value="{{ share_name }}" required maxlength="100" placeholder="e.g. Ben" autocomplete="given-name"></label>
     <fieldset class="choose"><legend>What to share</legend>
       <div class="checks">
-        {% for t in MEDIA_TYPES if counts.get(t) %}
-          <label><input type="checkbox" name="types" value="{{ t }}" checked> {{ TYPE_TITLE[t] }} <span class="n">{{ counts[t] }}</span></label>
+        {% for t in MEDIA_TYPES if counts.get(t) or wish_counts.get(t) %}
+          <label><input type="checkbox" name="types" value="{{ t }}" checked> {{ TYPE_TITLE[t] }} <span class="n">{{ counts.get(t, 0) }}</span></label>
         {% endfor %}
       </div>
     </fieldset>
     <label class="opt"><input type="checkbox" name="covers" value="1" checked> Include cover pictures
       <span class="hint">(small copies; makes the file bigger)</span></label>
     <label class="opt"><input type="checkbox" name="notes" value="1"> Include your notes and tags</label>
+    {% set wishes = wish_counts.values()|sum %}
+    {% if wishes %}<label class="opt"><input type="checkbox" name="wishlist" value="1" checked> Include your wishlist
+      <span class="hint">({{ wishes }} thing{{ '' if wishes == 1 else 's' }}, for the media types you share)</span></label>{% endif %}
     <p class="private">Never shared: where each copy is kept, where it came from, its condition, and what you’ve lent.</p>
     <button type="submit" class="primary">Download share file</button>
   </form>
@@ -87,7 +90,8 @@
   {% for f in friends %}
   <a class="friend" href="{{ url_for('friends.friend_page', friend_id=f.id) }}">
     <b>{{ f.display_name }}</b>{% if f.nickname and f.nickname != f.name %} <span class="what">({{ f.name }})</span>{% endif %}
-    <div class="what">{% for t in MEDIA_TYPES if f.counts.get(t) %}{{ f.counts[t] }} {{ TYPE_PLURAL[t] if f.counts[t] != 1 or t == 'music' else ITEM_NOUN[t] }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+    <div class="what">{% for t in MEDIA_TYPES if f.counts.get(t) %}{{ f.counts[t] }} {{ TYPE_PLURAL[t] if f.counts[t] != 1 or t == 'music' else ITEM_NOUN[t] }}{{ ' · ' if not loop.last }}{% endfor %}
+      {%- if f.wish_count %} · {{ f.wish_count }} on their wishlist{% endif %}</div>
     <div class="when">Shared {{ nice_date(f.shared_at) or 'on an unknown date' }} · opened {{ nice_date(f.opened_at) }}</div>
   </a>
   {% endfor %}

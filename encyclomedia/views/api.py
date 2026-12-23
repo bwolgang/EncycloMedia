@@ -51,9 +51,17 @@ def api_duplicates():
     if not media_type or not a.get("title", "").strip():
         return jsonify(matches=[])
     extra = {k: a.get(k, "") for k in ("isbn", "barcode", "upc", "edition", "platform")}
-    dups = catalog().find_duplicates(media_type, a["title"], a.get("creator"), extra, format=a.get("format"))
-    return jsonify(matches=[{"id": d["id"], "title": d["title"], "summary": item_summary(d),
-                             "url": url_for("items.item", item_id=d["id"])} for d in dups])
+    cat = catalog()
+    dups = cat.find_duplicates(media_type, a["title"], a.get("creator"), extra, format=a.get("format"))
+    # Adding to your collection something that's on your wishlist: point to it, so "Got it" can move it.
+    wished = [] if a.get("wishlist") == "1" else cat.find_duplicates(
+        media_type, a["title"], a.get("creator"), {k: v for k, v in extra.items() if k not in ("edition", "platform")},
+        wishlist=True)
+
+    def rows(found):
+        return [{"id": d["id"], "title": d["title"], "summary": item_summary(d),
+                 "url": url_for("items.item", item_id=d["id"])} for d in found]
+    return jsonify(matches=rows(dups), wished=rows(wished))
 
 
 @bp.get("/api/file-under")

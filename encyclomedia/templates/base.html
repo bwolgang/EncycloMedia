@@ -65,6 +65,8 @@
   .menu-panel a:hover, .menu-panel button:hover, .menu-panel a:focus-visible, .menu-panel button:focus-visible {
                   background: var(--chip); outline: none; }
   .menu-panel a.current { font-weight: 600; }
+  .menu-panel .menu-n { margin-left: auto; font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px;
+                        background: var(--line); color: var(--ink); font-variant-numeric: tabular-nums; }
   .theme-row { display: flex; align-items: center; gap: 4px; padding: 6px 6px 4px 10px; font-size: 14px; }
   .theme-row span { flex: 1; color: var(--muted); }
   .menu-panel .theme-row a.theme-opt { width: auto; padding: 3px 9px; font-size: 13px; border-radius: 6px;
@@ -134,15 +136,16 @@
   <a class="brand" href="{{ url_for('browse.index') }}">Encyclo<span>Media</span></a>
   {% set tab = active_tab|default('') %}
   <div class="header-actions">
-    <a class="add-btn" href="{{ url_for('items.add', type=tab) if tab in TYPE_SLUG else url_for('items.add') }}"
-       title="Add an item to your catalog">
+    <a class="add-btn" href="{{ url_for('items.add', wishlist=1) if tab == 'wishlist' else url_for('items.add', type=tab) if tab in TYPE_SLUG else url_for('items.add') }}"
+       title="{{ 'Add something to your wishlist' if tab == 'wishlist' else 'Add an item to your catalog' }}">
       <span class="plus" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11"
-        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>Add item</a>
+        stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>{{ 'Add to wishlist' if tab == 'wishlist' else 'Add item' }}</a>
     <details class="menu" id="mainMenu">
       <summary aria-label="Menu" title="Menu"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
         <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></summary>
       <nav class="menu-panel" aria-label="Main menu">
         {% set here = request.endpoint %}
+        <a href="{{ url_for('wishlist.wishlist_page') }}" class="{{ 'current' if here == 'wishlist.wishlist_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>Wishlist{% if wish_count %}<span class="menu-n">{{ wish_count }}</span>{% endif %}</a>
         <a href="{{ url_for('genres.genres_page') }}" class="{{ 'current' if here == 'genres.genres_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/></svg>Genres</a>
         <a href="{{ url_for('browse.creators_index') }}" class="{{ 'current' if here in ('browse.creators_index', 'browse.creators_page') }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.2-3.6 4-5.5 7-5.5s5.8 1.9 7 5.5"/></svg>Creators</a>
         <a href="{{ url_for('stats.stats_page') }}" class="{{ 'current' if here == 'stats.stats_page' }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>Stats</a>
