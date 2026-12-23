@@ -858,21 +858,23 @@ def parse_bgdb_game(g: dict, barcode=None, edition: dict | None = None, brief=Fa
     """One game from BGDB as a candidate. `brief` results (from a search) get their full details
     when picked; `edition` is the edition a barcode identified (its publisher, say)."""
     edition = edition or {}
-    # The game's own publisher (the "studio"); a barcode's edition may be another country's publisher.
-    studio = next(iter(_bgdb_names([g.get("originalPublisher")] if g.get("originalPublisher") else [])
-                       or _bgdb_credit(g, "publishers", "publisher")), None)
+    # A board game is credited to its designers ("Designed by Antoine Bauza"). Its publishers are often a
+    # long, alphabetical list of every country's (7 Wonders has 14), so Publisher is the original one when
+    # BGDB names it, the edition's when a barcode identified one, and otherwise all of them.
+    designers = _bgdb_credit(g, "designers", "designer")
+    original = _bgdb_names([g.get("originalPublisher")] if g.get("originalPublisher") else [])
+    publishers = original or _bgdb_credit(g, "publishers", "publisher")
     edition_publisher = next(iter(_bgdb_names([edition.get("publisher")] if edition.get("publisher") else [])), None)
     playtime = g.get("playtime") or g.get("playingTime") or g.get("playTime")
     ident = str(g.get("slug") or g.get("id") or "") or None
     cand = _candidate(
         "game", g.get("name"), BGDB_NAME,
-        creator=studio,
+        creator=", ".join(designers) or (publishers[0] if len(publishers) == 1 else None),
         year=g.get("yearPublished") if isinstance(g.get("yearPublished"), int) else _year(g.get("yearPublished")),
         genre=genre_list(_bgdb_credit(g, "categories", "category")),
-        extra={"designer": ", ".join(_bgdb_credit(g, "designers", "designer")) or None,
-               "artist": ", ".join(_bgdb_credit(g, "artists", "artist")) or None,
+        extra={"artist": ", ".join(_bgdb_credit(g, "artists", "artist")) or None,
                "platform": BOARD_GAME,
-               "publisher": edition_publisher if edition_publisher and edition_publisher != studio else None,
+               "publisher": edition_publisher or ", ".join(publishers) or None,
                "players": _bgdb_range(g.get("players")),
                "playing_time": _bgdb_range(playtime, "min"),
                "ages": _bgdb_age(g),

@@ -33,7 +33,7 @@ from . import covers, genre_tree, sharing
 from .duplicates import DuplicateIndex, item_code, text_key
 
 DB_DEFAULT = Path.home() / ".encyclomedia.db"
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 MEDIA_TYPES = ("book", "music", "movie", "tv", "game")
 
@@ -404,6 +404,8 @@ class Catalog:
                     (t, genre_key(name), name, desc))
         if version < 6:
             self._move_wikipedia_summaries()
+        if 0 < version < 8:
+            self._credit_board_games_to_designers()
         if version < SCHEMA_VERSION:
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
@@ -451,6 +453,24 @@ class Catalog:
             self.conn.execute("PRAGMA foreign_keys = ON")
 
     _WIKIPEDIA_SUMMARY = re.compile(r"\A[^\n]+\n\n\(Summary from Wikipedia\)\s*\Z")
+
+    def _credit_board_games_to_designers(self):
+        """Board games auto-filled by 2.15.0 were credited to a publisher (often the wrong one: the first of
+        an alphabetical list). From 2.15.1 a board game is credited to its designers. Only games that came
+        from The Board Game Database are changed, and only when the move is clear: publisher in, designer out."""
+        rows = self.conn.execute("SELECT id, creator, extra FROM items WHERE media_type = 'game'").fetchall()
+        with self.conn:
+            for item_id, creator, extra_json in rows:
+                extra = json.loads(extra_json or "{}")
+                designer = str(extra.get("designer") or "").strip()
+                if not (extra.get("bgdb") and designer and creator and creator != designer):
+                    continue
+                extra["designer"] = None
+                if not extra.get("publisher"):
+                    extra["publisher"] = creator
+                extra = {k: v for k, v in extra.items() if v not in (None, "")}
+                self.conn.execute("UPDATE items SET creator = ?, extra = ? WHERE id = ?",
+                                  (designer, json.dumps(extra, ensure_ascii=False), item_id))
 
     def _move_wikipedia_summaries(self):
         """Before version 6 there was no Synopsis field, and auto-fill put a film's or game's

@@ -353,6 +353,11 @@ const LOOKUP_BY = {
 };
 // Games are looked up as video games or as board games. The choice is remembered on this device, and a
 // Platform of "Board game" (say, when editing one) picks board games.
+// A board game's main credit is its designer; a video game's, its studio.
+function creatorLabel() {
+  const t = currentType(), platform = form.elements['extra__platform'];
+  return t === 'game' && platform && BOARD_PLATFORM.test(platform.value) ? 'Designer' : CREATOR_LABEL[t];
+}
 const BOARD_PLATFORM = /\b(board|card|tabletop|dice|party|miniatures?|role-?playing) ?games?\b|^tabletop$/i;
 const gameKindRadios = Array.from(document.querySelectorAll('input[name=game_kind]'));
 function gameKind() { return (gameKindRadios.find(r => r.checked) || {}).value || 'video'; }
@@ -386,7 +391,7 @@ function syncLookup() {
 function syncType() {
   const t = currentType();
   if (typeof lookup === 'function') syncLookup();
-  document.getElementById('creatorLabel').textContent = CREATOR_LABEL[t];
+  document.getElementById('creatorLabel').textContent = creatorLabel();
   document.getElementById('yearLabel').textContent = YEAR_LABEL[t];
   document.getElementById('editionInput').placeholder = EDITION_HINT[t];
   document.getElementById('fileUnderWho').textContent = CREATOR_LABEL[t].toLowerCase();
@@ -598,6 +603,10 @@ q.addEventListener('input', () => { scannedCode = null; });
 addEventListener('load', () => document.getElementById('scanBtn').click());
 {% endif %}
 
+(function () {   // the label follows the Platform box (typed, or filled in by a lookup)
+  const platform = form.elements['extra__platform'];
+  if (platform) platform.addEventListener('input', () => { document.getElementById('creatorLabel').textContent = creatorLabel(); });
+})();
 gameKindRadios.forEach(r => r.addEventListener('change', () => {
   try { localStorage.setItem('gameKind', gameKind()); } catch (e) { /* storage unavailable */ }
   syncLookup();
@@ -688,6 +697,7 @@ function fill(c) {
     if (el) el.value = v;
   }
   if (c.extra && c.extra.cover_url && !coverFile.files.length) setCoverUrl(c.extra.cover_url);
+  document.getElementById('creatorLabel').textContent = creatorLabel();   // "Designer" for a board game
   document.getElementById('lookupMsg').textContent = `Filled from ${c.source}. Review, then save.`;
 }
 

@@ -624,9 +624,10 @@ subtitle, so a book is looked up for one only once: after that, a blank subtitle
 
 - **Board games** are games too. In the auto-fill panel, switch **Video game | Board game** to **Board game** to
   look them up in [The Board Game Database](https://theboardgamedb.com) (BGDB), a free, open catalog. Type a title
-  (`7 Wonders`) or scan the box's barcode and pick a match. It fills in the title, year, publisher (shown as
-  "Published by"), designers, artists, players, playing time, ages, categories as genres, mechanics, a description
-  as the synopsis, and the game's BGDB page. Platform is set to **Board game**, which keeps it apart from a video
+  (`7 Wonders`) or scan the box's barcode and pick a match. It fills in the title, year, designers (the main credit,
+  shown as "Designed by"), artists, publishers, players, playing time, ages, categories as genres, mechanics, a
+  description as the synopsis, and the game's BGDB page. Publisher is the game's original publisher when BGDB
+  names one, your box's when you scanned its barcode, and otherwise every publisher BGDB lists. Platform is set to **Board game**, which keeps it apart from a video
   game with the same name.
   - The switch remembers your choice on this device, and editing a board game picks Board game for you.
   - **Box covers aren't filled in**: BGDB doesn't license them for free use. Add a photo of your own box.

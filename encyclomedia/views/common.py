@@ -51,8 +51,8 @@ def is_board_game(item: dict) -> bool:
 
 
 def credit_phrase(item: dict) -> str:
-    """"Directed by", "Developed by"... and "Published by" for a board game."""
-    return "Published by" if is_board_game(item) else CREDIT_PHRASE[item["media_type"]]
+    """"Directed by", "Developed by"... and "Designed by" for a board game."""
+    return "Designed by" if is_board_game(item) else CREDIT_PHRASE[item["media_type"]]
 
 
 # Fields that get their own section on the details page rather than a table row.
@@ -82,7 +82,7 @@ def credit_rows(item: dict) -> list[tuple[str, list[str], bool]]:
     t = item["media_type"]
     rows = []
     if item.get("creator"):
-        rows.append(("Publisher" if is_board_game(item) else CREATOR_LABEL[t], split_names(item["creator"]), True))
+        rows.append(("Designer" if is_board_game(item) else CREATOR_LABEL[t], split_names(item["creator"]), True))
     for field in CREDIT_FIELDS.get(t, ()):
         names = split_names(item["extra"].get(field))
         if names:
