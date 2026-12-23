@@ -30,7 +30,8 @@ from ..catalog import (
 
 FIELD_LABELS = {"isbn": "ISBN", "upc": "UPC", "edition_year": "Edition year (your copy)", "cover_url": "Cover image URL", "tracklist": "Track list", "catalog_number": "Catalog number",
                 "country": "Country of release", "discogs_id": "Discogs release",
-                "discs": "Discs", "players": "Players",
+                "discs": "Discs", "players": "Players", "playing_time": "Playing time", "ages": "Ages",
+                "mechanics": "Mechanics", "bgdb": "BGDB game",
                 "network": "Network", "aired": "Aired", "seasons": "Seasons", "episodes": "Episodes"}
 
 
@@ -42,9 +43,21 @@ def label(field: str) -> str:
 # How each type credits its creator on the details page ("Directed by Denis Villeneuve").
 CREDIT_PHRASE = {"book": "by", "music": "by", "movie": "Directed by", "tv": "Created by", "game": "Developed by"}
 
+def is_board_game(item: dict) -> bool:
+    """A game whose platform says it's played on a table (a board, card or dice game...), not a screen."""
+    return item.get("media_type") == "game" and bool(re.search(
+        r"\b(board|card|tabletop|dice|party|miniatures?|role-?playing) ?games?\b|^tabletop$",
+        str((item.get("extra") or {}).get("platform") or ""), re.I))
+
+
+def credit_phrase(item: dict) -> str:
+    """"Directed by", "Developed by"... and "Published by" for a board game."""
+    return "Published by" if is_board_game(item) else CREDIT_PHRASE[item["media_type"]]
+
+
 # Fields that get their own section on the details page rather than a table row.
 LIST_FIELDS = {"tracklist": ";", "cast": ","}
-HIDDEN_FIELDS = {"cover_url", "subtitle", "discogs_id", "synopsis"}   # shown in their own places  # the cover and subtitle have their own places
+HIDDEN_FIELDS = {"cover_url", "subtitle", "discogs_id", "synopsis", "bgdb"}   # shown in their own places  # the cover and subtitle have their own places
 
 
 def detail_rows(item: dict) -> list[tuple[str, str]]:
@@ -69,7 +82,7 @@ def credit_rows(item: dict) -> list[tuple[str, list[str], bool]]:
     t = item["media_type"]
     rows = []
     if item.get("creator"):
-        rows.append((CREATOR_LABEL[t], split_names(item["creator"]), True))
+        rows.append(("Publisher" if is_board_game(item) else CREATOR_LABEL[t], split_names(item["creator"]), True))
     for field in CREDIT_FIELDS.get(t, ()):
         names = split_names(item["extra"].get(field))
         if names:
@@ -209,6 +222,11 @@ def external_links(item: dict) -> list[tuple[str, str]]:
     if t == "tv":
         query = f"{title} y:{item['year']}" if item.get("year") else title
         return [("TMDB", f"https://www.themoviedb.org/search/tv?query={quote_plus(query)}")]
+    if t == "game" and item["extra"].get("bgdb"):   # a board game from The Board Game Database
+        from ..metadata import bgdb_link
+        link = bgdb_link(item["extra"]["bgdb"])
+        if link:
+            return [("The Board Game Database", link)]
     if t == "game":
         return [("IGDB", f"https://www.igdb.com/search?type=1&q={quote_plus(title)}")]
     return []
@@ -291,6 +309,9 @@ def form_to_item():
     if extra.get("discogs_id"):   # a pasted link works too: discogs.com/release/1234-Steely-Dan-Aja -> 1234
         m = re.search(r"release/(\d+)", extra["discogs_id"]) or re.fullmatch(r"\s*r?(\d+)\s*", extra["discogs_id"])
         extra["discogs_id"] = m.group(1) if m else extra["discogs_id"].strip()
+    if extra.get("bgdb"):   # a pasted link works too: theboardgamedb.com/games/7-wonders -> 7-wonders
+        m = re.search(r"/games/([A-Za-z0-9_-]+)", extra["bgdb"])
+        extra["bgdb"] = m.group(1) if m else extra["bgdb"].strip().strip("/")
     for k in COPY_FIELDS:
         extra[k] = f.get(f"extra__{k}", "")
     return media_type, core, extra

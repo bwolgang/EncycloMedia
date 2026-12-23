@@ -42,7 +42,7 @@
     <div class="whose">{{ name }}’s {{ ITEM_NOUN[item.media_type] }}</div>
     <h1>{{ item.title }}</h1>
     {% if item.extra.subtitle %}<div class="by">{{ item.extra.subtitle }}</div>{% endif %}
-    {% if item.creator %}<div class="by">{{ CREDIT_PHRASE[item.media_type] }} {{ item.creator }}</div>{% endif %}
+    {% if item.creator %}<div class="by">{{ credit_phrase(item) }} {{ item.creator }}</div>{% endif %}
 
     {% if matches %}
     <div class="have yes"><b>You have this too.</b>

@@ -16,16 +16,20 @@
   /* Music: Band | Solo artist | Custom, one always selected. */
   .artist-kind { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; border: 0; padding: 0; margin: 3px 0 0; }
   .artist-kind[hidden] { display: none; }
-  .artist-kind .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
-  .artist-kind .seg label { position: relative; margin: 0; }
-  .artist-kind .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-  .artist-kind .seg span { display: block; padding: 6px 14px; font-size: 13px; font-weight: 600; color: var(--muted);
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .seg label { position: relative; margin: 0; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg span { display: block; padding: 6px 14px; font-size: 13px; font-weight: 600; color: var(--muted);
     border-left: 1px solid var(--line); cursor: pointer; user-select: none; }
-  .artist-kind .seg label:first-child span { border-left: 0; }
-  .artist-kind .seg input:checked + span { background: var(--accent); color: var(--accent-ink); }
-  .artist-kind .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .artist-kind .seg label:hover input:not(:checked) + span { color: var(--ink); }
+  .seg label:first-child span { border-left: 0; }
+  .seg input:checked + span { background: var(--accent); color: var(--accent-ink); }
+  .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .seg label:hover input:not(:checked) + span { color: var(--ink); }
   .filed-as { font-size: 13px; color: var(--muted); }
+  .game-kind { margin: 8px 0 2px; }
+  .game-kind[hidden] { display: none; }
+  .credit-line { font-size: 12px; margin: 8px 0 0; }
+  .credit-line[hidden] { display: none; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .filed-as b { color: var(--ink); font-weight: 600; }
   fieldset.credits-set { border: 0; padding: 0; margin: 0; min-width: 0; display: grid;
@@ -176,7 +180,8 @@
           'performers': ('featured performers', 'e.g. Thundercat, Bilal'),
           'label': ('', 'e.g. Blue Note, Warner Records'),
           'composer': ('of the score', 'e.g. Hans Zimmer'),
-          'designer': ('', 'e.g. Eric Barone')} %}
+          'designer': ('', 'e.g. Eric Barone, Antoine Bauza'),
+          'artist': ('for board games', 'e.g. Miguel Coimbra')} %}
       {% for t in MEDIA_TYPES %}
       <fieldset class="extra credits-set full" data-type="{{ t }}">
         {% for f in CREDIT_FIELDS[t] %}
@@ -200,6 +205,9 @@
       <label class="full">Tags <input name="tags" value="{{ item.tags or '' }}" placeholder="comma separated"></label>
     </div>
 
+    {% set field_hints = {'platform': 'e.g. Switch, PC, Board game', 'players': 'e.g. 1–4', 'playing_time': 'e.g. 30 min',
+                          'ages': 'e.g. 10+', 'mechanics': 'e.g. Drafting, Set collection',
+                          'bgdb': 'its theboardgamedb.com link, or e.g. 7-wonders'} %}
     {% for t in MEDIA_TYPES %}
     <fieldset class="extra" data-type="{{ t }}" style="border:0;padding:0;margin:0">
       <h2>{{ TYPE_NAME[t] }} details</h2>
@@ -210,7 +218,7 @@
             {% if f == 'tracklist' %}<textarea name="extra__{{ f }}">{{ val }}</textarea>
             {% elif f == 'synopsis' %}<textarea name="extra__{{ f }}" rows="5" class="synopsis"
               placeholder="What it's about. Auto-fill adds one when it can find it.">{{ val }}</textarea>
-            {% else %}<input name="extra__{{ f }}" value="{{ val }}">{% endif %}
+            {% else %}<input name="extra__{{ f }}" value="{{ val }}" placeholder="{{ field_hints.get(f, '') }}">{% endif %}
           </label>
         {% endfor %}
       </div>
@@ -289,6 +297,13 @@
   {% set lt = item.media_type if item.media_type in MEDIA_TYPES else 'book' %}
   <b>Auto-fill {{ '' }}<span id="lookupWhat">{{ TYPE_PLURAL[lt] if lt == 'music' else ITEM_NOUN[lt] ~ 's' }}</span>
     from <span id="lookupSource">{{ lookup_sources[lt] }}</span></b>
+  {# Games: a video game (Wikipedia or IGDB) or a board game (The Board Game Database)? #}
+  <div class="game-kind" id="gameKindBox" {{ 'hidden' if lt != 'game' }}>
+    <span class="seg" role="radiogroup" aria-label="Look up as">
+      <label><input type="radio" name="game_kind" value="video" checked><span>Video game</span></label>
+      <label><input type="radio" name="game_kind" value="board"><span>Board game</span></label>
+    </span>
+  </div>
   <p class="muted" style="font-size:13px;margin:4px 0 10px" id="lookupHint">Searches for the media type selected at
     the top of the form. Type a title, then pick a match.</p>
   <div class="lookup-row">
@@ -304,6 +319,8 @@
     Find my pressing on Discogs</button>
   <div class="msg muted" id="lookupMsg"></div>
   <ul class="cands" id="cands"></ul>
+  <p class="muted credit-line" id="bgdbCredit" hidden>Data from
+    <a href="https://theboardgamedb.com" target="_blank" rel="noopener">theboardgamedb.com</a> (CC BY-NC 4.0)</p>
 </div>
 </aside>
 </div>
@@ -332,18 +349,38 @@ const LOOKUP_BY = {
   movie: ['Title, e.g. Dune (2021)', 'Type a title (add the year in brackets to narrow it down), or scan the barcode, then pick a match.'],
   tv: ['Title, e.g. Severance', 'Type a show’s title (add the year it began in brackets to narrow it down; a season such as “Season 2” is kept as the edition), or scan the barcode, then pick a match.'],
   game: ['Title, e.g. Fallout 4', 'Type a title or scan the barcode, then pick a match.'],
+  boardgame: ['Title, e.g. 7 Wonders', 'Type a board game’s title, or scan the barcode on the box, then pick a match. Box covers aren’t included, so add a photo of your own.'],
 };
+// Games are looked up as video games or as board games. The choice is remembered on this device, and a
+// Platform of "Board game" (say, when editing one) picks board games.
+const BOARD_PLATFORM = /\b(board|card|tabletop|dice|party|miniatures?|role-?playing) ?games?\b|^tabletop$/i;
+const gameKindRadios = Array.from(document.querySelectorAll('input[name=game_kind]'));
+function gameKind() { return (gameKindRadios.find(r => r.checked) || {}).value || 'video'; }
+function boardLookup() { return currentType() === 'game' && gameKind() === 'board'; }
+function lookupKey() { return boardLookup() ? 'boardgame' : currentType(); }
+function lookupSource() { return boardLookup() ? 'The Board Game Database' : LOOKUP_SOURCES[currentType()]; }
+function setGameKind(kind) { gameKindRadios.forEach(r => { r.checked = r.value === kind; }); }
+(function () {
+  let remembered = null;
+  try { remembered = localStorage.getItem('gameKind'); } catch (e) { /* storage unavailable */ }
+  const platform = form.elements['extra__platform'];
+  const fromPlatform = platform && platform.value && BOARD_PLATFORM.test(platform.value);
+  setGameKind(fromPlatform ? 'board' : (remembered === 'board' && !(platform && platform.value) ? 'board' : 'video'));
+})();
 let lastLookupType = null;   // the media type of the results on screen, if any
 
 function syncLookup() {
   const t = currentType();
   document.getElementById('pressingBtn').hidden = t !== 'music';
-  document.getElementById('lookupWhat').textContent = LOOKUP_WHAT[t];
-  document.getElementById('lookupSource').textContent = LOOKUP_SOURCES[t];
-  document.getElementById('lookupQ').placeholder = LOOKUP_BY[t][0];
-  document.getElementById('lookupHint').textContent = LOOKUP_BY[t][1];
+  const key = lookupKey();
+  document.getElementById('gameKindBox').hidden = t !== 'game';
+  document.getElementById('bgdbCredit').hidden = key !== 'boardgame';
+  document.getElementById('lookupWhat').textContent = key === 'boardgame' ? 'board games' : LOOKUP_WHAT[t];
+  document.getElementById('lookupSource').textContent = lookupSource();
+  document.getElementById('lookupQ').placeholder = LOOKUP_BY[key][0];
+  document.getElementById('lookupHint').textContent = LOOKUP_BY[key][1];
   // Results for another media type are no use: search again for this one.
-  if (lastLookupType && lastLookupType !== t && document.getElementById('lookupQ').value.trim() && !lookupBusy) lookup();
+  if (lastLookupType && lastLookupType !== key && document.getElementById('lookupQ').value.trim() && !lookupBusy) lookup();
 }
 
 function syncType() {
@@ -561,6 +598,11 @@ q.addEventListener('input', () => { scannedCode = null; });
 addEventListener('load', () => document.getElementById('scanBtn').click());
 {% endif %}
 
+gameKindRadios.forEach(r => r.addEventListener('change', () => {
+  try { localStorage.setItem('gameKind', gameKind()); } catch (e) { /* storage unavailable */ }
+  syncLookup();
+}));
+
 let lookupBusy = false;   // one search at a time: MusicBrainz turns away rapid repeat requests
 async function lookup() {
   const msg = document.getElementById('lookupMsg'), list = document.getElementById('cands');
@@ -570,16 +612,17 @@ async function lookup() {
   lookupBusy = true;
   const btn = document.getElementById('lookupBtn');
   btn.disabled = true;
-  list.innerHTML = ''; msg.textContent = `Searching ${LOOKUP_SOURCES[t]}…`;
-  lastLookupType = t;
+  const key = lookupKey(), source = lookupSource();
+  list.innerHTML = ''; msg.textContent = `Searching ${source}…`;
+  lastLookupType = key;
   // A busy service is retried for up to half a minute: say so, rather than seem stuck.
   const slow = setTimeout(() => {
-    msg.textContent = `${LOOKUP_SOURCES[t]} is slow to answer right now. Still trying (this can take up to 30 seconds)…`;
+    msg.textContent = `${source} is slow to answer right now. Still trying (this can take up to 30 seconds)…`;
   }, 5000);
   try {
-    const res = await fetch(`{{ url_for('api.api_lookup') }}?type=${t}&q=${encodeURIComponent(q.value)}`);
+    const res = await fetch(`{{ url_for('api.api_lookup') }}?type=${t}&q=${encodeURIComponent(q.value)}${key === 'boardgame' ? '&board=1' : ''}`);
     const data = await res.json();
-    if (t !== currentType()) return;   // the media type changed while searching; a new search is running
+    if (key !== lookupKey()) return;   // the media type changed while searching; a new search is running
     if (data.error) {
       msg.textContent = data.error;
       if (data.query) { q.value = data.query; scannedCode = null; q.focus(); }   // a barcode's product name, to adjust
@@ -587,8 +630,9 @@ async function lookup() {
     }
     const product = data.results[0] && data.results[0].barcode_product;
     msg.textContent = (product ? `The barcode is “${product}” (UPCitemdb). ` : '') + (data.results.length
-      ? `${data.results.length} match(es) on ${LOOKUP_SOURCES[t]}. Click one to fill the form.`
-      : `No matches on ${LOOKUP_SOURCES[t]}. Is the right media type selected at the top?`);
+      ? `${data.results.length} match(es) on ${source}. Click one to fill the form.`
+      : (key === 'boardgame' ? `No matches on ${source}. Check the spelling, or try fewer words.`
+                             : `No matches on ${source}. Is the right media type selected at the top?`));
     data.results.forEach(c => {
       const li = document.createElement('li'), b = document.createElement('button');
       b.type = 'button';
@@ -609,7 +653,7 @@ async function lookup() {
   finally {
     clearTimeout(slow);
     lookupBusy = false; btn.disabled = false;
-    if (lastLookupType !== currentType() && q.value.trim()) lookup();   // the type changed meanwhile
+    if (lastLookupType !== lookupKey() && q.value.trim()) lookup();   // the type changed meanwhile
   }
 }
 
@@ -618,6 +662,7 @@ async function choose(c, button) {
   if (!c.details) return fill(c);
   const msg = document.getElementById('lookupMsg');
   msg.textContent = c.media_type === 'book' ? `Getting the synopsis from ${c.source}…`
+                  : c.media_type === 'game' ? `Getting the game’s details from ${c.source}…`
                                             : `Getting the track list and details from ${c.source}…`;
   document.querySelectorAll('#cands button').forEach(b => b.disabled = true);
   try {

@@ -227,7 +227,7 @@
     <h1>{{ item.title }}</h1>
     {% if item.extra.subtitle %}<p class="subtitle">{{ item.extra.subtitle }}</p>{% endif %}
     {% if item.creator %}
-      <p class="credit">{{ CREDIT_PHRASE[t] }} <a href="{{ url_for('browse.index', q=item.creator) }}" title="Everything by {{ item.creator }}">{{ item.creator }}</a></p>
+      <p class="credit">{{ credit_phrase(item) }} <a href="{{ url_for('browse.index', q=item.creator) }}" title="Everything by {{ item.creator }}">{{ item.creator }}</a></p>
     {% endif %}
 
     {% if item.genres %}
@@ -306,6 +306,10 @@
     {% if not (item.extra.synopsis or credits|length > 1 or work_details or item.extra.cast or item.extra.tracklist) %}
       <p class="muted empty-copy">Nothing more about this {{ ITEM_NOUN[t] }} yet.
         <a href="{{ url_for('items.edit', item_id=item.id) }}">Edit it</a> to add details, or use Auto-fill there.</p>
+    {% endif %}
+    {% if t == 'game' and item.extra.bgdb %}{# required by its licence, CC BY-NC 4.0 #}
+      <p class="synopsis-credit">Data from <a href="https://theboardgamedb.com/games/{{ item.extra.bgdb|urlencode }}"
+        target="_blank" rel="noopener">theboardgamedb.com</a></p>
     {% endif %}
     </div>
 

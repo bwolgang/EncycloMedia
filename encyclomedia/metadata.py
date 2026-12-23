@@ -46,7 +46,7 @@ USER_AGENT = (f"EncycloMedia/{__version__} (https://github.com/bwolgang/EncycloM
 
 # Optional keys for TMDB (movies) and IGDB (games), set from the Settings page.
 # Environment variables of the same names work too.
-KEY_NAMES = ("TMDB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET", "DISCOGS_TOKEN")
+KEY_NAMES = ("TMDB_API_KEY", "IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET", "DISCOGS_TOKEN", "BGDB_TOKEN")
 _keys: dict[str, str] = {}
 
 
@@ -754,6 +754,174 @@ def game_search(query: str, limit=5) -> list[dict]:
     return [parse_igdb_game(g) for g in data]
 
 
+# --------------------------------------------------------------------------- board games (The Board Game Database)
+# A free, open catalog of board games (theboardgamedb.com), readable without a key. Its data is under
+# CC BY-NC 4.0: free for personal, non-commercial use, credited "Data from theboardgamedb.com" wherever it's
+# shown. Box covers aren't licensed on the free plan, so none are filled in. Limits (theboardgamedb.com/developers):
+#   no account:            60 requests a minute, 250 a week, and 50 games read one by one a week
+#   free API token:        90 a minute, 1,500 a week, and 250 games read one by one a week
+# A lookup is a search, then one game read when a result is picked. The token (from the account page,
+# "bgdb_...") is sent as "Authorization: Bearer <token>"; without one the same calls work at the lower limits.
+BGDB = "https://api.theboardgamedb.com/v1"
+BGDB_SITE = "https://theboardgamedb.com"
+BGDB_NAME = "The Board Game Database"
+BOARD_GAME = "Board game"   # the Platform of a board game, which also keeps it apart from a video game namesake
+_bgdb_cache: dict[tuple, tuple[float, object]] = {}
+BGDB_CACHE_SECONDS = 600
+
+
+def _bgdb(path: str, params=None):
+    """Read from the BGDB API: its answer's `data`, or None if it has no such thing (HTTP 404).
+    Answers are remembered for a few minutes, so looking at results again costs nothing."""
+    key = (path, tuple(sorted((params or {}).items())))
+    hit = _bgdb_cache.get(key)
+    if hit and time.monotonic() - hit[0] < BGDB_CACHE_SECONDS:
+        return hit[1]
+    token = get_key("BGDB_TOKEN")
+    try:
+        body = _http(f"{BGDB}{path}", params, headers={"Authorization": f"Bearer {token}"} if token else None)
+    except MetadataError as e:
+        if "HTTP 404" in str(e):
+            return None
+        if "HTTP 401" in str(e) or "HTTP 403" in str(e):
+            raise MetadataError(f"{BGDB_NAME} didn't accept your API token. Check it in Settings (it starts "
+                                "with bgdb_), or remove it to look games up without one.") from e
+        if "HTTP 429" in str(e):
+            raise MetadataError(
+                f"{BGDB_NAME} has had enough lookups from this computer for now. "
+                + ("Your free token allows 90 requests a minute, 1,500 a week, and full details for 250 games a week."
+                   if token else
+                   "Without a token it allows 60 requests a minute, 250 a week, and full details for 50 games a week; "
+                   "a free API token (Settings) raises that to 250 games a week.")
+                + " Wait a while and try again, or fill in the details yourself.") from e
+        if "HTTP 400" in str(e):
+            raise MetadataError(f"{BGDB_NAME} couldn't read that. Check the title or barcode.") from e
+        raise
+    data = body.get("data") if isinstance(body, dict) else None
+    _bgdb_cache[key] = (time.monotonic(), data)
+    if len(_bgdb_cache) > 200:
+        _bgdb_cache.pop(next(iter(_bgdb_cache)))
+    return data
+
+
+def _bgdb_names(value) -> list[str]:
+    """Names from a list of credits, which may be {"name": ...} objects or plain text."""
+    if isinstance(value, dict):
+        value = value.get("items") or value.get("data") or [value]
+    out: list[str] = []
+    for v in value or []:
+        name = v.get("name") if isinstance(v, dict) else v
+        if isinstance(name, str) and name.strip():
+            out.append(name.strip())
+    return list(dict.fromkeys(out))
+
+
+def _bgdb_credit(game: dict, *keys) -> list[str]:
+    """A kind of credit, wherever the game record keeps it: under "credits", or at the top."""
+    credits = game.get("credits")
+    for key in keys:
+        for where in (credits if isinstance(credits, dict) else {}, game):
+            if where.get(key):
+                return _bgdb_names(where[key])
+    return []
+
+
+def _bgdb_range(value, unit="") -> str | None:
+    """{"min": 2, "max": 7} -> "2–7"; {"min": 30, "max": 30} -> "30"; a plain number stays as it is."""
+    low = high = None
+    if isinstance(value, dict):
+        low, high = value.get("min"), value.get("max")
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        low = high = value
+    low, high = (int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+                 for v in (low, high))
+    if low is None and high is None:
+        return None
+    text = str(low or high) if low == high or not (low and high) else f"{low}–{high}"
+    return f"{text} {unit}".strip()
+
+
+def _bgdb_age(game: dict) -> str | None:
+    for key in ("age", "minAge", "ages", "minimumAge", "playerAge"):
+        value = game.get(key)
+        if isinstance(value, dict):
+            value = value.get("min")
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return f"{int(value)}+"
+        number = re.match(r"\d+", value.strip()) if isinstance(value, str) else None
+        if number:
+            return f"{number.group(0)}+"
+    return None
+
+
+def parse_bgdb_game(g: dict, barcode=None, edition: dict | None = None, brief=False) -> dict:
+    """One game from BGDB as a candidate. `brief` results (from a search) get their full details
+    when picked; `edition` is the edition a barcode identified (its publisher, say)."""
+    edition = edition or {}
+    # The game's own publisher (the "studio"); a barcode's edition may be another country's publisher.
+    studio = next(iter(_bgdb_names([g.get("originalPublisher")] if g.get("originalPublisher") else [])
+                       or _bgdb_credit(g, "publishers", "publisher")), None)
+    edition_publisher = next(iter(_bgdb_names([edition.get("publisher")] if edition.get("publisher") else [])), None)
+    playtime = g.get("playtime") or g.get("playingTime") or g.get("playTime")
+    ident = str(g.get("slug") or g.get("id") or "") or None
+    cand = _candidate(
+        "game", g.get("name"), BGDB_NAME,
+        creator=studio,
+        year=g.get("yearPublished") if isinstance(g.get("yearPublished"), int) else _year(g.get("yearPublished")),
+        genre=genre_list(_bgdb_credit(g, "categories", "category")),
+        extra={"designer": ", ".join(_bgdb_credit(g, "designers", "designer")) or None,
+               "artist": ", ".join(_bgdb_credit(g, "artists", "artist")) or None,
+               "platform": BOARD_GAME,
+               "publisher": edition_publisher if edition_publisher and edition_publisher != studio else None,
+               "players": _bgdb_range(g.get("players")),
+               "playing_time": _bgdb_range(playtime, "min"),
+               "ages": _bgdb_age(g),
+               "mechanics": ", ".join(_bgdb_credit(g, "mechanics", "mechanic")) or None,
+               "barcode": re.sub(r"\D", "", str(barcode)) if barcode else None,
+               "synopsis": clean_description(g.get("description")) or clean_description(g.get("summary")),
+               "bgdb": ident})
+    kind = str(g.get("kind") or "").lower()
+    cand["kind"] = "Expansion" if kind == "expansion" else ("Close match" if g.get("approximate") else None)
+    if brief and ident:
+        cand["details"] = {"type": "boardgame", "id": ident}
+    return cand
+
+
+def bgdb_search(query: str, limit=8) -> list[dict]:
+    """Board games whose name matches, best-known first; expansions after the games themselves."""
+    found = _bgdb("/search", {"q": query, "limit": limit}) or []
+    games = [g for g in found if isinstance(g, dict) and str(g.get("kind") or "game").lower() in ("game", "expansion")]
+    games.sort(key=lambda g: str(g.get("kind") or "game").lower() == "expansion")   # stable: keeps their order
+    return [parse_bgdb_game(g, brief=True) for g in games[:limit]]
+
+
+def bgdb_game(ident: str) -> dict:
+    """Everything BGDB has on one game (by its slug or id)."""
+    ident = str(ident or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,120}", ident):
+        raise MetadataError("That isn't a Board Game Database game.")
+    game = _bgdb(f"/games/{ident}")
+    if not isinstance(game, dict):
+        raise MetadataError(f"{BGDB_NAME} doesn't have that game any more.")
+    return parse_bgdb_game(game)
+
+
+def bgdb_by_barcode(code: str) -> list[dict]:
+    """The game (and edition) a box's barcode belongs to."""
+    rows = _bgdb("/editions", {"ean": re.sub(r"\D", "", code)}) or []
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        game = row.get("game") if isinstance(row, dict) else None
+        if isinstance(game, dict):
+            out.append(parse_bgdb_game(game, barcode=code, edition=row.get("edition"), brief=True))
+    return out
+
+
+def bgdb_link(ident) -> str | None:
+    ident = str(ident or "").strip()
+    return f"{BGDB_SITE}/games/{ident}" if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,120}", ident) else None
+
+
 # --------------------------------------------------------------------------- Wikipedia (movies, TV, games)
 # No key needed. Wikidata (structured facts: director, cast, developer, platforms...) finds
 # the film or game; its English Wikipedia article supplies a short summary and the poster
@@ -1245,14 +1413,18 @@ def product_details(name: str, media_type: str) -> dict:
     return out
 
 
-def by_product(media_type: str, code: str, limit=5) -> list[dict]:
+def by_product(media_type: str, code: str, limit=5, board=False) -> list[dict]:
     """Search by the product name a barcode stands for, then put the barcode (and any format or
     platform the name gives) on each result. Each result also notes the product name."""
     product = product_name(code)
     if not product:
         raise MetadataError("That barcode isn't in the free barcode database (UPCitemdb). Type the title instead.")
     found = product_details(product["title"], media_type)
-    if media_type == "music":
+    source = BGDB_NAME if board else source_for(media_type)
+    if board:
+        found["platform"] = None   # a board game's box doesn't name a console
+        results = bgdb_search(found["title"], limit)
+    elif media_type == "music":
         results = music_search(query=found["title"], limit=limit)
     elif source_for(media_type) == "TMDB" and media_type == "movie":
         results = movie_search(found["title"], limit)
@@ -1263,7 +1435,7 @@ def by_product(media_type: str, code: str, limit=5) -> list[dict]:
     else:
         results = wikipedia_search(media_type, found["title"], limit)
     if not results:
-        raise NoTitleMatch(f"The barcode is “{product['title']}”, but {source_for(media_type)} has no match for "
+        raise NoTitleMatch(f"The barcode is “{product['title']}”, but {source} has no match for "
                            f"“{found['title']}”. Adjust the title and look it up again.", found["title"])
     digits = re.sub(r"\D", "", code)
     for r in results:
@@ -1284,6 +1456,8 @@ def details(media_type: str, ident: str) -> dict:
     if media_type == "book":
         return _candidate("book", None, "Open Library", genre=genre_list(work_subjects(ident)),
                           extra={"synopsis": work_description(ident)})
+    if media_type == "boardgame":
+        return bgdb_game(ident)
     if media_type == "music":
         if str(ident).startswith("discogs:"):
             return discogs_details(ident.split(":", 1)[1])
@@ -1292,9 +1466,9 @@ def details(media_type: str, ident: str) -> dict:
 
 
 
-def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5) -> list[dict]:
+def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5, board: bool = False) -> list[dict]:
     """Look up candidates for an item. `code` is an ISBN or barcode; a query that
-    looks like one is treated as one."""
+    looks like one is treated as one. `board` looks a game up as a board game."""
     query, code = (query or "").strip(), (code or "").strip()
     if not code and looks_like_code(query):
         code, query = query, ""
@@ -1312,6 +1486,10 @@ def lookup(media_type: str, query: str = "", code: str = "", limit: int = 5) -> 
         if code and not query and not results:   # a pressing MusicBrainz doesn't have
             return by_product(media_type, code, limit)
         return results
+    if media_type == "game" and board:
+        if code and not query:   # BGDB knows many boxes' barcodes; otherwise the product name says which game
+            return bgdb_by_barcode(code) or by_product(media_type, code, limit, board=True)
+        return bgdb_search(query, max(limit, 8))
     if media_type in ("movie", "tv", "game"):
         if code and not query:
             return by_product(media_type, code, limit)

@@ -15,7 +15,8 @@ bp = Blueprint("api", __name__)
 @bp.get("/api/lookup")
 def api_lookup():
     try:
-        results = metadata.lookup(request.args.get("type", ""), request.args.get("q", ""))
+        results = metadata.lookup(request.args.get("type", ""), request.args.get("q", ""),
+                                  board=request.args.get("board") == "1")   # a game, looked up as a board game
     except metadata.NoTitleMatch as e:   # the barcode named a product; let them adjust its title
         return jsonify(error=str(e), query=e.query), 404
     except metadata.MetadataError as e:

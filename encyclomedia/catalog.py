@@ -51,12 +51,12 @@ CREDIT_FIELDS = {
     "music": ("performers", "label"),
     "movie": ("composer",),
     "tv": ("composer",),
-    "game": ("designer",),
+    "game": ("designer", "artist"),
 }
 CREDIT_LABELS = {"illustrator": "Illustrator", "performers": "Performers", "label": "Record label",
-                 "composer": "Composer", "designer": "Game designer"}
+                 "composer": "Composer", "designer": "Game designer", "artist": "Game artist"}
 # Credits that name people (as opposed to a record label), used for "More like this".
-PEOPLE_FIELDS = ("illustrator", "performers", "composer", "designer")
+PEOPLE_FIELDS = ("illustrator", "performers", "composer", "designer", "artist")
 
 # What "year" means for each type. It is always the original release, so a 1937
 # novel says 1937 even if your copy is a 2012 printing; that goes in edition_year.
@@ -88,7 +88,9 @@ EXTRA_FIELDS = {
     # A TV entry is a show as you own it; which season(s) you have goes in Edition ("Season 2").
     "tv": (*CREDIT_FIELDS["tv"], "network", "aired", "seasons", "episodes", "runtime", "rating", "cast", "upc",
            "synopsis", "cover_url"),
-    "game": (*CREDIT_FIELDS["game"], "platform", "publisher", "players", "barcode", "synopsis", "cover_url"),
+    # Playing time, ages and mechanics are mostly for board games (auto-filled from The Board Game Database).
+    "game": (*CREDIT_FIELDS["game"], "platform", "publisher", "players", "playing_time", "ages", "mechanics",
+             "barcode", "bgdb", "synopsis", "cover_url"),
 }
 
 

@@ -451,10 +451,10 @@ def test_web_add_edit_delete(client):
 
 
 def test_web_lookup_import_export(client, monkeypatch):
-    monkeypatch.setattr(metadata, "lookup", lambda t, q: [{"title": "X", "media_type": t, "extra": {}, "source": "T"}])
+    monkeypatch.setattr(metadata, "lookup", lambda t, q, **kw: [{"title": "X", "media_type": t, "extra": {}, "source": "T"}])
     assert client.get("/api/lookup?type=book&q=x").get_json()["results"][0]["title"] == "X"
 
-    def boom(t, q):
+    def boom(t, q, **kw):
         raise metadata.MetadataError("offline")
     monkeypatch.setattr(metadata, "lookup", boom)
     resp = client.get("/api/lookup?type=book&q=x")
@@ -917,7 +917,7 @@ def test_credit_fields_per_type():
     assert CREATOR_LABEL == {"book": "Author", "music": "Artist", "movie": "Director", "tv": "Creator",
                              "game": "Game studio"}
     assert CREDIT_FIELDS == {"book": ("illustrator",), "music": ("performers", "label"),
-                             "movie": ("composer",), "tv": ("composer",), "game": ("designer",)}
+                             "movie": ("composer",), "tv": ("composer",), "game": ("designer", "artist")}
     for t, fields in CREDIT_FIELDS.items():
         assert EXTRA_FIELDS[t][:len(fields)] == fields  # stored with the type, listed first
 
@@ -3017,7 +3017,7 @@ def test_barcodes_find_movies_games_and_albums(monkeypatch):
 
 
 def test_lookup_api_hands_back_the_product_title(client, monkeypatch):
-    def no_match(media_type, query="", code="", limit=5):
+    def no_match(media_type, query="", code="", limit=5, board=False):
         raise metadata.NoTitleMatch("The barcode is “X (DVD)”, but…", "X")
     monkeypatch.setattr(metadata, "lookup", no_match)
     resp = client.get("/api/lookup?type=movie&q=111111111117")
@@ -4283,3 +4283,145 @@ def test_books_get_all_their_work_subjects(monkeypatch):
     assert calls.count("https://openlibrary.org/works/OL1W.json") == 1      # the work is fetched once
     # A book picked from a title search gets the work's subjects too.
     assert metadata.details("book", "/works/OL1W")["genre"] == book["genre"]
+
+
+# --------------------------------------------------------------------------- board games (The Board Game Database)
+BGDB_SEVEN_WONDERS = {
+    "id": "0b5a4c2e-6f1d-4a39-9a54-7c2f3d1e8a11", "slug": "7-wonders", "kind": "game", "name": "7 Wonders",
+    "yearPublished": 2010, "players": {"min": 2, "max": 7}, "playtime": {"min": 30, "max": 30}, "age": 10,
+    "summary": "Draft cards to build a civilization across three ages.",
+    "description": "You are the leader of one of the seven great cities of the Ancient World...",
+    "originalPublisher": {"name": "Repos Production"},
+    "credits": {"designers": [{"name": "Antoine Bauza"}], "artists": [{"name": "Miguel Coimbra"}],
+                "publishers": [{"name": "Repos Production"}, {"name": "Asmodee"}],
+                "categories": [{"name": "Ancient"}, {"name": "Card Game"}, {"name": "City Building"},
+                               {"name": "Civilization"}],
+                "mechanics": [{"name": "Card Drafting"}, {"name": "Set Collection"}, {"name": "Simultaneous Action Selection"}]},
+    "relations": {"expansions": [{"kind": "expansion", "id": "x", "name": "7 Wonders: Leaders"}]},
+}
+
+
+def _fake_bgdb(monkeypatch, routes):
+    calls = []
+
+    def fake_http(url, params=None, **kw):
+        calls.append((url, dict(params or {})))
+        for path, answer in routes.items():
+            if url == metadata.BGDB + path:
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+        raise metadata.MetadataError("api.theboardgamedb.com returned HTTP 404")
+    monkeypatch.setattr(metadata, "_http", fake_http)
+    metadata._bgdb_cache.clear()
+    return calls
+
+
+def test_board_game_search_and_details(monkeypatch):
+    calls = _fake_bgdb(monkeypatch, {
+        "/search": {"data": [
+            {"id": "e1", "slug": "7-wonders-leaders", "kind": "expansion", "name": "7 Wonders: Leaders", "yearPublished": 2011},
+            {"id": BGDB_SEVEN_WONDERS["id"], "slug": "7-wonders", "kind": "game", "name": "7 Wonders",
+             "yearPublished": 2010, "players": {"min": 2, "max": 7}},
+            {"id": "p1", "kind": "family", "name": "7 Wonders"},
+            {"id": "d1", "slug": "7-wonders-duel", "kind": "game", "name": "7 Wonders Duel", "yearPublished": 2015,
+             "approximate": True}]},
+        "/games/7-wonders": {"data": BGDB_SEVEN_WONDERS}})
+    found = metadata.lookup("game", "7 Wonders", board=True)
+    assert [f["title"] for f in found] == ["7 Wonders", "7 Wonders Duel", "7 Wonders: Leaders"]   # games first
+    assert calls[0] == (metadata.BGDB + "/search", {"q": "7 Wonders", "limit": 8})
+    assert found[0]["details"] == {"type": "boardgame", "id": "7-wonders"} and found[0]["source"] == metadata.BGDB_NAME
+    assert [f["kind"] for f in found] == [None, "Close match", "Expansion"]
+
+    game = metadata.details("boardgame", "7-wonders")
+    assert (game["title"], game["year"], game["creator"]) == ("7 Wonders", 2010, "Repos Production")
+    assert game["genre"] == "Ancient, Card Game, City Building, Civilization"
+    assert game["extra"] == {
+        "designer": "Antoine Bauza", "artist": "Miguel Coimbra", "platform": "Board game", "players": "2–7",
+        "playing_time": "30 min", "ages": "10+", "mechanics": "Card Drafting, Set Collection, Simultaneous Action Selection",
+        "synopsis": "You are the leader of one of the seven great cities of the Ancient World...", "bgdb": "7-wonders"}
+    assert "cover_url" not in game["extra"]           # box covers aren't licensed for free use
+    metadata.details("boardgame", "7-wonders")
+    assert len([c for c in calls if c[0].endswith("/games/7-wonders")]) == 1   # remembered for a while
+    with pytest.raises(metadata.MetadataError):
+        metadata.details("boardgame", "../etc/passwd")
+
+
+def test_board_game_barcodes(monkeypatch):
+    calls = _fake_bgdb(monkeypatch, {"/editions": {"data": [
+        {"game": {"slug": "7-wonders", "kind": "game", "name": "7 Wonders", "yearPublished": 2010,
+                  "originalPublisher": {"name": "Repos Production"}},
+         "edition": {"publisher": {"name": "Asmodee"}, "year": 2020}}]}})
+    found = metadata.lookup("game", "5425016924044", board=True)
+    assert calls[0] == (metadata.BGDB + "/editions", {"ean": "5425016924044"})
+    assert found[0]["extra"]["barcode"] == "5425016924044" and found[0]["extra"]["publisher"] == "Asmodee"
+    assert found[0]["creator"] == "Repos Production" and found[0]["details"]["id"] == "7-wonders"
+
+    # A box BGDB doesn't know: the barcode's product name says which game to search for.
+    _fake_bgdb(monkeypatch, {"/search": {"data": [{"slug": "catan", "kind": "game", "name": "Catan"}]}})
+    monkeypatch.setattr(metadata, "product_name", lambda code: {"title": "Catan Board Game (Base Game)"})
+    found = metadata.lookup("game", "029877030712", board=True)
+    assert found[0]["title"] == "Catan" and found[0]["extra"]["barcode"] == "029877030712"
+    assert found[0]["extra"]["platform"] == "Board game"
+
+
+def test_board_game_limits_in_plain_words(monkeypatch):
+    monkeypatch.setattr(metadata, "_keys", {})
+    _fake_bgdb(monkeypatch, {"/search": metadata.MetadataError("api.theboardgamedb.com returned HTTP 429")})
+    with pytest.raises(metadata.MetadataError, match="50 games a week.*free API token"):
+        metadata.lookup("game", "Azul", board=True)
+    metadata.set_keys({"BGDB_TOKEN": "bgdb_secret"})
+    with pytest.raises(metadata.MetadataError, match="Your free token allows.*250 games a week"):
+        metadata.lookup("game", "Catan", board=True)
+    _fake_bgdb(monkeypatch, {"/search": metadata.MetadataError("api.theboardgamedb.com returned HTTP 401")})
+    with pytest.raises(metadata.MetadataError, match="didn't accept your API token"):
+        metadata.lookup("game", "Azul", board=True)
+    _fake_bgdb(monkeypatch, {"/search": {"data": []}})
+    assert metadata.lookup("game", "Nothing like this", board=True) == []
+
+
+def test_board_games_on_the_web_pages(client, monkeypatch, cat):
+    seen = []
+    monkeypatch.setattr(metadata, "lookup", lambda t, q, **kw: seen.append((t, q, kw)) or [])
+    client.get("/api/lookup?type=game&q=7%20Wonders&board=1")
+    client.get("/api/lookup?type=game&q=Fallout%204")
+    assert seen == [("game", "7 Wonders", {"board": True}), ("game", "Fallout 4", {"board": False})]
+    form = client.get("/add?type=game").get_data(as_text=True)
+    assert 'name="game_kind" value="board"' in form and "theboardgamedb.com" in form
+    for field in ("playing_time", "ages", "mechanics", "bgdb", "artist"):
+        assert f'name="extra__{field}"' in form
+    resp = client.post("/add", data={"media_type": "game", "title": "7 Wonders", "creator": "Repos Production",
+                                     "extra__platform": "Board game", "extra__players": "2–7",
+                                     "extra__playing_time": "30 min", "extra__ages": "10+",
+                                     "extra__designer": "Antoine Bauza", "extra__artist": "Miguel Coimbra",
+                                     "extra__bgdb": "https://theboardgamedb.com/games/7-wonders"})
+    assert resp.status_code == 302
+    item = Catalog(cat.db_path).search("7 wonders")[0]
+    assert item["extra"]["bgdb"] == "7-wonders"           # a pasted link keeps just the game's name
+    page = client.get(f"/item/{item['id']}").get_data(as_text=True)
+    assert "https://theboardgamedb.com/games/7-wonders" in page and "Data from" in page
+    assert "Playing time" in page and "Miguel Coimbra" in page
+    assert "Published by" in page and "Developed by" not in page      # a board game's maker is its publisher
+
+
+def test_board_game_token_is_sent_only_when_saved(monkeypatch):
+    sent = []
+    monkeypatch.setattr(metadata, "_http", lambda url, params=None, headers=None, **kw: sent.append(headers) or {"data": []})
+    monkeypatch.setattr(metadata, "_keys", {})
+    monkeypatch.delenv("BGDB_TOKEN", raising=False)
+    metadata._bgdb_cache.clear()
+    metadata.bgdb_search("Azul")
+    metadata.set_keys({"BGDB_TOKEN": "  bgdb_abc123  "})
+    metadata._bgdb_cache.clear()
+    metadata.bgdb_search("Azul")
+    assert sent == [None, {"Authorization": "Bearer bgdb_abc123"}]
+
+
+def test_settings_page_takes_a_bgdb_token(client, cat):
+    page = client.get("/settings").get_data(as_text=True)
+    assert 'name="BGDB_TOKEN"' in page and "250 a week" in page
+    client.post("/settings", data={"BGDB_TOKEN": "bgdb_abc123"})
+    assert Catalog(cat.db_path).settings()["BGDB_TOKEN"] == "bgdb_abc123"
+    assert "✓ Token saved" in client.get("/settings").get_data(as_text=True).split("The Board Game Database, for")[1][:300]
+    client.post("/settings", data={"clear_BGDB_TOKEN": "1"})
+    assert not Catalog(cat.db_path).settings().get("BGDB_TOKEN")

@@ -132,7 +132,9 @@
       <td><b>{{ sources[t] }}</b>
         <span class="how">· {{ {'Open Library': 'by ISBN or title', 'MusicBrainz': 'by barcode or title',
           'Wikipedia': 'by title, with facts from Wikidata', 'TMDB': 'by title, with your key',
-          'IGDB': 'by title, with your key'}[sources[t]] }}</span></td></tr>
+          'IGDB': 'by title, with your key'}[sources[t]] }}</span>
+        {% if t == 'game' %}<br><b>The Board Game Database</b> <span class="how">· board games, by title or barcode
+          (choose Board game in the auto-fill panel)</span>{% endif %}</td></tr>
     {% endfor %}
   </table>
 </section>
@@ -167,6 +169,18 @@
       {% if saved.DISCOGS_TOKEN %}<label class="clear"><input type="checkbox" name="clear_DISCOGS_TOKEN" value="1"> Remove this token</label>{% endif %}
     </div>
     <div class="key">
+      <h3>The Board Game Database, for board games
+        {% if saved.BGDB_TOKEN %}<span class="state">✓ Token saved</span>
+        {% elif from_env.BGDB_TOKEN %}<span class="state">✓ Set by environment variable</span>
+        {% else %}<span class="state off">Optional</span>{% endif %}</h3>
+      <p>Board games are looked up without a token, but then only 50 games a week can be filled in completely.
+        A free token raises that to 250 a week. Sign in (or sign up, free) at theboardgamedb.com, open your
+        account page's <b>API</b> section and create a token; it starts with <code>bgdb_</code>.</p>
+      <label>API token
+        <input type="password" name="BGDB_TOKEN" autocomplete="off" placeholder="{{ 'Saved; leave blank to keep it' if saved.BGDB_TOKEN else 'Paste your token (bgdb_…)' }}"></label>
+      {% if saved.BGDB_TOKEN %}<label class="clear"><input type="checkbox" name="clear_BGDB_TOKEN" value="1"> Remove this token</label>{% endif %}
+    </div>
+    <div class="key">
       <h3>IGDB, for games
         {% if saved.IGDB_CLIENT_ID and saved.IGDB_CLIENT_SECRET %}<span class="state">✓ Keys saved</span>
         {% elif from_env.IGDB_CLIENT_ID %}<span class="state">✓ Set by environment variables</span>
@@ -198,6 +212,10 @@
     <li><b>TMDB</b> (movies and TV) and <b>IGDB</b> (games), when you've added keys above</li>
     <li><b>Discogs</b> (record pressings), when you've added a token above. Data provided by
       <a href="https://www.discogs.com/" target="_blank" rel="noopener">Discogs</a>.</li>
+    <li><b>The Board Game Database</b> (board games). Data from
+      <a href="https://theboardgamedb.com" target="_blank" rel="noopener">theboardgamedb.com</a>, under
+      <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>
+      (personal, non-commercial use). Box covers aren't licensed for free use, so auto-fill doesn't add them.</li>
     <li><b>UPCitemdb</b> (product names for scanned movie, TV, game and album barcodes)</li>
   </ul>
   <p class="notice">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>

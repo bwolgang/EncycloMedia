@@ -532,6 +532,7 @@ Every media type works without any setup:
 | movie | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)`, or barcode (see Scanning barcodes) |
 | tv | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)` or `Title Season 2`, or barcode |
 | game | Wikipedia, with facts from Wikidata | title, optionally `Title (Year)`, or barcode |
+| board game | The Board Game Database | title or barcode (choose **Board game** in the auto-fill panel) |
 
 - **Genres:** auto-fill adds every genre the source lists, not just the first few. For books that's every
   subject on the book's Open Library page, plus any the edition adds. Each genre appears once, however a
@@ -620,6 +621,22 @@ An ISBN or title lookup fills in the subtitle when Open Library has one. When au
 subtitle is already part of the title you typed, it leaves the Subtitle field blank. Many books have no
 subtitle, so a book is looked up for one only once: after that, a blank subtitle doesn't keep it on the
 "needs details" list. Changing its ISBN gets it looked up again.
+
+- **Board games** are games too. In the auto-fill panel, switch **Video game | Board game** to **Board game** to
+  look them up in [The Board Game Database](https://theboardgamedb.com) (BGDB), a free, open catalog. Type a title
+  (`7 Wonders`) or scan the box's barcode and pick a match. It fills in the title, year, publisher (shown as
+  "Published by"), designers, artists, players, playing time, ages, categories as genres, mechanics, a description
+  as the synopsis, and the game's BGDB page. Platform is set to **Board game**, which keeps it apart from a video
+  game with the same name.
+  - The switch remembers your choice on this device, and editing a board game picks Board game for you.
+  - **Box covers aren't filled in**: BGDB doesn't license them for free use. Add a photo of your own box.
+  - **Credit:** BGDB's data is under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), free for
+    personal, non-commercial use as long as it's credited, so a game's page shows "Data from theboardgamedb.com".
+  - **Limits:** each game you add is a search plus one read of that game's full details. Without a token, BGDB
+    allows 60 requests a minute, 250 a week, and full details for **50 games a week**. A free API token raises
+    that to 90 a minute, 1,500 a week and **250 games a week**: sign in at theboardgamedb.com, create a token on
+    your account page (it starts with `bgdb_`), and paste it into **Settings → The Board Game Database**. If you
+    reach a limit, EncycloMedia says so; wait, or type the details in.
 
 ### Synopsis
 Books, movies, TV shows and games have a **Synopsis** field for what the work is about, so **Notes** stays yours (who
